@@ -10,6 +10,7 @@ import emoji
 from cogs.quotes.quote_image import DISCORD_EMOJI_REGEX
 
 TOP_N = 5
+EXCERPT_CHARS = 300
 PROGRESS_INTERVAL = 3.0  # seconds between progress callbacks (avoids edit rate limits)
 COUNTED_TYPES = (discord.MessageType.default, discord.MessageType.reply)
 
@@ -46,6 +47,7 @@ class UserAggregate:
     replies_to: Counter = field(default_factory=Counter)
     mentions: Counter = field(default_factory=Counter)
     emoji: Counter = field(default_factory=Counter)
+    top_message: dict | None = None  # most reacted message, see WrappedCrawler._summary
 
     def to_document(self, year: int, user_id: int) -> dict:
         return {
@@ -66,6 +68,7 @@ class UserAggregate:
             'mentions': _top(self.mentions),
             'partners': len(set(self.replies_to) | set(self.mentions)),
             'emoji': _top(self.emoji),
+            'top_message': self.top_message,
             'cards': {},
         }
 
@@ -77,6 +80,7 @@ class CrawlResult:
     days: Counter
     emoji: Counter
     channel_count: int
+    top_message: dict | None = None
 
     def user_documents(self, year: int) -> list[dict]:
         return [agg.to_document(year, uid) for uid, agg in self.users.items()]
@@ -91,6 +95,8 @@ class CrawlResult:
             'total_reactions': sum(u.reactions_received for u in users),
             'hours': [sum(u.hours[h] for u in users) for h in range(24)],
             'weekdays': [sum(u.weekdays[d] for u in users) for d in range(7)],
+            'months': [sum(u.months[m] for u in users) for m in range(12)],
+            'top_message': self.top_message,
             'active_members': len(self.users),
             'channel_count': self.channel_count,
             'top_members': _top(Counter({uid: u.messages for uid, u in self.users.items()})),
@@ -104,10 +110,8 @@ class WrappedCrawler:
     """Reads every readable channel's history over a period and aggregates per-user stats."""
 
     def __init__(self, guild: discord.Guild, start: datetime, end: datetime, tz: tzinfo,
-                 excluded: set[int], progress: ProgressCallback, log: Callable[[str], None],
-                 only: int | None = None):
+                 excluded: set[int], progress: ProgressCallback, log: Callable[[str], None]):
         self.guild = guild
-        self.only = only  # restrict the crawl to one channel (and its threads), for quick test runs
         self.start = start
         self.end = end
         self.tz = tz
@@ -118,6 +122,7 @@ class WrappedCrawler:
         self.channel_totals: Counter = Counter()
         self.day_totals: Counter = Counter()
         self.emoji_totals: Counter = Counter()
+        self.top_message: dict | None = None
         self.scanned = 0
         self._last_progress = 0.0
 
@@ -130,8 +135,6 @@ class WrappedCrawler:
         root = self._root_id(channel)
         if channel.id in self.excluded or root in self.excluded:
             return False
-        if self.only is not None and root != self.only:
-            return False
         perms = channel.permissions_for(self.guild.me)
         return perms.read_messages and perms.read_message_history
 
@@ -143,14 +146,18 @@ class WrappedCrawler:
         for parent in [*self.guild.text_channels, *self.guild.forum_channels]:
             if not self._readable(parent):
                 continue
-            for private in (False, True):
+            # Listing private archived threads needs Manage Threads (and forums have none): asking
+            # without it only yields a 403, and failed requests count toward Discord's IP ban limit.
+            can_list_private = (isinstance(parent, discord.TextChannel)
+                                and parent.permissions_for(self.guild.me).manage_threads)
+            for private in (False, True) if can_list_private else (False,):
                 try:
                     async for thread in parent.archived_threads(limit=None, private=private):
                         if thread.archive_timestamp and thread.archive_timestamp < self.start:
                             break
                         threads[thread.id] = thread
-                except (discord.Forbidden, discord.HTTPException):
-                    pass  # private archived threads need manage_threads; skip silently
+                except discord.HTTPException as e:
+                    self.log(f"Wrapped crawl: could not list archived threads of #{parent.name} ({e})")
 
         channels += [t for t in threads.values() if self._readable(t)]
         return channels
@@ -168,7 +175,8 @@ class WrappedCrawler:
             except (discord.Forbidden, discord.HTTPException) as e:
                 self.log(f"Wrapped crawl: skipped #{channel.name} ({e})")
         await self._report(len(channels), len(channels), '', force=True)
-        return CrawlResult(self.users, self.channel_totals, self.day_totals, self.emoji_totals, len(channels))
+        return CrawlResult(self.users, self.channel_totals, self.day_totals, self.emoji_totals, len(channels),
+                           self.top_message)
 
     async def _report(self, done: int, total: int, name: str, force: bool = False):
         now = time.monotonic()
@@ -192,7 +200,12 @@ class WrappedCrawler:
         agg.messages += 1
         agg.words += len(content.split())
         agg.attachments += len(message.attachments)
-        agg.reactions_received += sum(r.count for r in message.reactions)
+        reactions = sum(r.count for r in message.reactions)
+        agg.reactions_received += reactions
+        if reactions and (agg.top_message is None or reactions > agg.top_message['count']):
+            agg.top_message = self._summary(message, channel, local, reactions)
+            if self.top_message is None or reactions > self.top_message['count']:
+                self.top_message = {**agg.top_message, 'author_id': str(author.id)}
         agg.channels[channel_id] += 1
         agg.hours[local.hour] += 1
         agg.weekdays[local.weekday()] += 1
@@ -213,3 +226,16 @@ class WrappedCrawler:
         self.channel_totals[channel_id] += 1
         self.day_totals[local.date().isoformat()] += 1
         self.emoji_totals.update(used)
+
+    def _summary(self, message: discord.Message, channel, local: datetime, reactions: int) -> dict:
+        """What a card needs to show a message: a short excerpt, where and when, and its reactions."""
+        top = sorted(message.reactions, key=lambda r: r.count, reverse=True)[:3]
+        return {
+            'count': reactions,
+            'excerpt': ' '.join((message.content or '').split())[:EXCERPT_CHARS],
+            'attachments': len(message.attachments),
+            'channel_id': str(self._root_id(channel)),
+            'date': local.date().isoformat(),
+            'url': getattr(message, 'jump_url', None),
+            'emoji': [str(r.emoji) for r in top],
+        }

@@ -68,7 +68,7 @@ cogs/<cog_name>/<cog_name>.py   ← Must define the setup(bot) entry point
 | `locale` | `cogs/locale/locale.py` | Admin commands to set and query the preferred guild language. |
 | `sos` | `cogs/sos/sos.py` | Anonymous `/sos` distress reports; a second report inside the time window applies slowmode and alerts moderators. |
 | `threads` | `cogs/threads/threads.py` | "Move to Thread" message command — relocates a conversation into a new thread. |
-| `wrapped` | `cogs/wrapped/wrapped.py` | Yearly "Wrapped" recap. `/wrapped start` crawls the year's message history (optionally one channel only, for a test run) into Mongo, then posts a message with a button; each click renders the member's personal stats card (`cogs/wrapped/wrapped_image.py`) into the message's thread, next to a server-wide card. |
+| `wrapped` | `cogs/wrapped/wrapped.py` | Yearly "Wrapped" recap. `/wrapped crawl` reads the year's message history into Mongo (progress shown in the channel it was issued in, e.g. a private admin channel); `/wrapped post` then posts a message with a button in the current channel, with the server-wide card as its image; each click renders the member's personal card into the message's thread. Both cards are 1650×1050 landscape images drawn by `cogs/wrapped/wrapped_image.py` (fonts: Unbounded, Space Grotesk, Archivo, all variable, in `assets/fonts/`). |
 
 ---
 
@@ -93,8 +93,8 @@ Each guild is isolated in its own database named `str(guild_id)`. Active collect
 - `quotes` — `{ quote: str, author: str, submitted_by: str, upvoted_by: list[str], downvoted_by: list[str], ... }`
 - `starboard` — `{ original_message_id: str, starboard_message_id: str, channel_id: str, author_id: int, star_count: int }` (`star_count` is missing on legacy entries until `/starboard refresh` or the next reaction)
 
-- `wrapped_runs` — `{ year: int, period_start: datetime, period_end: datetime, crawled_at: datetime, scope_channel_id: str | None, message_ids: list[str], server: {...totals and top lists} }` (`scope_channel_id` is set for single-channel test runs, which `/wrapped post` refuses to publish)
-- `wrapped_stats` — `{ year: int, user_id: str, messages, words, attachments, reactions_received, emoji_total, hours: [24], weekdays: [7], months: [12], active_days, longest_streak, partners, channels/replies_to/mentions/emoji: [[key, count], ...] (top 5), cards: { <wrapped message id>: <card jump url> } }`, unique on `(year, user_id)`; replaced wholesale by each crawl
+- `wrapped_runs` — `{ year: int, period_start: datetime, period_end: datetime, crawled_at: datetime, message_ids: list[str], server: {...totals and top lists} }` (`message_ids` = every posted Wrapped message, so all their buttons resolve)
+- `wrapped_stats` — `{ year: int, user_id: str, messages, words, attachments, reactions_received, emoji_total, hours: [24], weekdays: [7], months: [12], active_days, longest_streak, partners, channels/replies_to/mentions/emoji: [[key, count], ...] (top 5), top_message: { count, excerpt (first 300 chars), attachments, channel_id, date, url, emoji } | null, cards: { <wrapped message id>: <card jump url> } }`, unique on `(year, user_id)`; replaced wholesale by each crawl. `wrapped_runs.server` holds the same `top_message` (plus `author_id`) for the whole server.
 
 > `sos` keeps request windows **in memory only** (per-channel dict) and `threads` stores no
 > persistent data — neither uses a MongoDB collection.

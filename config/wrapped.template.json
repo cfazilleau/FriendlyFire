@@ -2,10 +2,10 @@
     "global": {
         "timezone": "UTC",
         "excludedChannels": [],
-        "accentColor": "#1DB954",
-        "fontPathRegular": "assets/fonts/Montserrat-Regular.ttf",
-        "fontPathBold": "assets/fonts/Montserrat-Bold.ttf",
-        "fontPathBlack": "assets/fonts/Montserrat-ExtraBold.ttf"
+        "accentColor": "#FFD23F",
+        "fontPathDisplay": "assets/fonts/Unbounded-Variable.ttf",
+        "fontPathBody": "assets/fonts/SpaceGrotesk-Variable.ttf",
+        "fontPathName": "assets/fonts/Archivo-Variable.ttf"
     },
     "guilds": {
         "123456789": {

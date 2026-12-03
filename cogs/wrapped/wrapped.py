@@ -1,5 +1,6 @@
 import asyncio
 import io
+import math
 import re
 import traceback
 from collections import Counter
@@ -14,7 +15,8 @@ from pymongo.asynchronous.collection import AsyncCollection
 from src import FriendlyFire, BaseCog
 from .crawler import WrappedCrawler
 from .views import WrappedView
-from .wrapped_image import CardData, Fonts, Tile, hex_to_rgb, render_card
+from cogs.quotes.quotes import _resolve_discord_mentions
+from .wrapped_image import CREAM, SKY, YELLOW, CardData, Fonts, Stat, TopMessage, render_card
 
 WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
 MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july',
@@ -54,6 +56,20 @@ def _argmax(values: list[int]) -> int:
     return max(range(len(values)), key=values.__getitem__)
 
 
+def average_hour(hours: list[int]) -> float | None:
+    """Circular mean of the hour histogram (so 23:00 and 01:00 average to midnight, not noon)."""
+    x = sum(n * math.cos(2 * math.pi * (h + 0.5) / 24) for h, n in enumerate(hours))
+    y = sum(n * math.sin(2 * math.pi * (h + 0.5) / 24) for h, n in enumerate(hours))
+    if not sum(hours) or math.hypot(x, y) < 1e-6 * sum(hours):
+        return None
+    return (math.atan2(y, x) % (2 * math.pi)) / (2 * math.pi) * 24
+
+
+def _clock(hour: float) -> str:
+    minutes = round(hour * 60) % (24 * 60)
+    return f'{minutes // 60:02d}:{minutes % 60:02d}'
+
+
 def _aware(value: datetime) -> datetime:
     # pymongo returns naive UTC datetimes
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
@@ -64,10 +80,10 @@ class Wrapped(BaseCog):
         super().__init__(bot, 'wrapped', {
             'timezone': 'UTC',
             'excludedChannels': [],
-            'accentColor': '#1DB954',
-            'fontPathRegular': 'assets/fonts/Montserrat-Regular.ttf',
-            'fontPathBold': 'assets/fonts/Montserrat-Bold.ttf',
-            'fontPathBlack': 'assets/fonts/Montserrat-ExtraBold.ttf',
+            'accentColor': '#FFD23F',
+            'fontPathDisplay': 'assets/fonts/Unbounded-Variable.ttf',
+            'fontPathBody': 'assets/fonts/SpaceGrotesk-Variable.ttf',
+            'fontPathName': 'assets/fonts/Archivo-Variable.ttf',
         })
         self._crawls: dict[int, asyncio.Task] = {}
         self._pending_cards: set[tuple[int, int]] = set()
@@ -86,55 +102,46 @@ class Wrapped(BaseCog):
 
     # ------------------------------------------------------------------ commands
 
-    @wrappedGroup.command(name="start", description="Crawl the year's messages, then post the Wrapped button in this channel")
+    @wrappedGroup.command(name="crawl", description="Read the year's messages and save the Wrapped stats (progress shows in this channel)")
     @option(name="year", description="Year to recap (defaults to the current year)", required=False, input_type=int, min_value=2015)
-    @option(name="channel", parameter_name="only_channel", description="Only crawl this channel, for a quick test run",
-            required=False, input_type=discord.SlashCommandOptionType.channel,
-            channel_types=[discord.ChannelType.text, discord.ChannelType.voice, discord.ChannelType.forum])
-    async def start(self, ctx: discord.ApplicationContext, year: int = None, only_channel: discord.abc.GuildChannel = None):
-        await ctx.defer(ephemeral=True)
+    async def crawl(self, ctx: discord.ApplicationContext, year: int = None):
         gid = ctx.guild_id
-        self.log(f"Wrapped start issued by {ctx.author.name}. year={year} channel={getattr(only_channel, 'name', None)}", ctx.guild)
+        self.log(f"Wrapped crawl issued by {ctx.author.name} in #{ctx.channel.name}. year={year}", ctx.guild)
 
+        # Quick checks first, answered privately; the public reply below becomes the progress message.
         if gid in self._crawls:
-            await ctx.respond(self.bot.t('wrapped.already_running', gid))
-            return
-        if not await self._check_post_channel(ctx):
+            await ctx.respond(self.bot.t('wrapped.already_running', gid), ephemeral=True)
             return
 
         tz = self._tz(gid)
         now = datetime.now(tz)
         year = year or now.year
         if year > now.year:
-            await ctx.respond(self.bot.t('wrapped.invalid_year', gid, year=year))
+            await ctx.respond(self.bot.t('wrapped.invalid_year', gid, year=year), ephemeral=True)
             return
         start = datetime(year, 1, 1, tzinfo=tz)
         end = min(datetime(year + 1, 1, 1, tzinfo=tz), now)
 
-        try:
-            progress = await ctx.channel.send(self.bot.t('wrapped.progress_starting', gid, year=year))
-        except discord.HTTPException as e:
-            self.log(f"Failed to send Wrapped progress message: {e}", ctx.guild)
-            await ctx.respond(self.bot.t('wrapped.missing_permissions', gid, channel=ctx.channel.mention))
-            return
+        await ctx.respond(self.bot.t('wrapped.progress_starting', gid, year=year))
+        reply = await ctx.interaction.original_response()
+        # Interaction tokens expire after 15 minutes and a crawl can take hours, so edit the reply
+        # through the channel (as the bot's own message) rather than through the interaction.
+        progress = ctx.channel.get_partial_message(reply.id)
 
-        only_id = only_channel.id if only_channel else None
-        task = asyncio.create_task(self._crawl_and_post(ctx.guild, ctx.channel, progress, year, start, end, only_id))
+        task = asyncio.create_task(self._crawl(ctx.guild, progress, year, start, end))
         self._crawls[gid] = task
         task.add_done_callback(lambda _t, g=gid: self._crawls.pop(g, None))
 
-        if only_channel:
-            await ctx.respond(self.bot.t('wrapped.started_partial', gid, year=year, channel=only_channel.mention))
-        else:
-            await ctx.respond(self.bot.t('wrapped.started', gid, year=year))
-
-    @wrappedGroup.command(name="post", description="Post the Wrapped button in this channel again, from the last crawl")
+    @wrappedGroup.command(name="post", description="Post the Wrapped button in this channel, using the last crawl")
     @option(name="year", description="Year to post (defaults to the latest crawled year)", required=False, input_type=int)
     async def post(self, ctx: discord.ApplicationContext, year: int = None):
         await ctx.defer(ephemeral=True)
         gid = ctx.guild_id
         self.log(f"Wrapped post issued by {ctx.author.name} in #{ctx.channel.name}. year={year}", ctx.guild)
 
+        if gid in self._crawls:
+            await ctx.respond(self.bot.t('wrapped.crawl_in_progress', gid))
+            return
         runs: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_runs')
         if year is not None:
             run = await runs.find_one({'year': year})
@@ -142,9 +149,6 @@ class Wrapped(BaseCog):
             run = await runs.find_one({}, sort=[('year', -1)])
         if not run:
             await ctx.respond(self.bot.t('wrapped.no_data', gid))
-            return
-        if run.get('scope_channel_id'):
-            await ctx.respond(self.bot.t('wrapped.partial_run', gid, year=run['year'], channel=f"<#{run['scope_channel_id']}>"))
             return
         if not await self._check_post_channel(ctx):
             return
@@ -181,8 +185,7 @@ class Wrapped(BaseCog):
 
     # ------------------------------------------------------------------ crawl
 
-    async def _crawl_and_post(self, guild: discord.Guild, channel: discord.TextChannel, progress: discord.Message,
-                              year: int, start: datetime, end: datetime, only: int | None):
+    async def _crawl(self, guild: discord.Guild, progress: discord.PartialMessage, year: int, start: datetime, end: datetime):
         gid = guild.id
 
         async def on_progress(done: int, total: int, name: str, scanned: int):
@@ -194,22 +197,24 @@ class Wrapped(BaseCog):
                 pass
 
         excluded = {int(c) for c in self.config.get('excludedChannels', gid) or [] if str(c).isdigit()}
-        crawler = WrappedCrawler(guild, start, end, self._tz(gid), excluded, on_progress,
-                                 lambda m: self.log(m, guild), only)
+        crawler = WrappedCrawler(guild, start, end, self._tz(gid), excluded, on_progress, lambda m: self.log(m, guild))
         try:
             began = datetime.now(timezone.utc)
             result = await crawler.run()
             docs = result.user_documents(year)
+            server = result.server_summary()
             self.log(f"Wrapped crawl done in {datetime.now(timezone.utc) - began}: "
                      f"{crawler.scanned} messages scanned, {len(docs)} members", guild)
             # Shielded so a late /wrapped cancel can't leave the stats half-replaced.
-            await asyncio.shield(self._save_run(gid, year, start, end, only, docs, result.server_summary()))
+            await asyncio.shield(self._save_run(gid, year, start, end, docs, server))
 
             if not docs:
                 await progress.edit(content=self.bot.t('wrapped.progress_empty', gid, year=year))
                 return
-            await self._post_wrapped(guild, channel, year)
-            await progress.delete()
+            await progress.edit(content=self.bot.t('wrapped.progress_done', gid, year=year,
+                                                   messages=self._num(server['total_messages'], gid),
+                                                   members=self._num(server['active_members'], gid),
+                                                   channels=self._num(server['channel_count'], gid)))
         except asyncio.CancelledError:
             self.log("Wrapped crawl cancelled", guild)
             try:
@@ -224,8 +229,7 @@ class Wrapped(BaseCog):
             except discord.HTTPException:
                 pass
 
-    async def _save_run(self, gid: int, year: int, start: datetime, end: datetime, only: int | None,
-                        docs: list[dict], server: dict):
+    async def _save_run(self, gid: int, year: int, start: datetime, end: datetime, docs: list[dict], server: dict):
         stats: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_stats')
         runs: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_runs')
         await stats.create_index([('year', 1), ('user_id', 1)], unique=True)
@@ -237,7 +241,6 @@ class Wrapped(BaseCog):
             'period_start': start,
             'period_end': end,
             'crawled_at': datetime.now(timezone.utc),
-            'scope_channel_id': str(only) if only else None,
             'server': server,
         }}, upsert=True)
 
@@ -258,18 +261,21 @@ class Wrapped(BaseCog):
         )
         embed.set_footer(text=self._period_text(start, end, gid))
 
-        message = await channel.send(embed=embed, view=WrappedView(self, gid))
-        await runs.update_one({'_id': run['_id']}, {'$addToSet': {'message_ids': str(message.id)}})
-        thread = await message.create_thread(name=self.bot.t('wrapped.thread_name', gid, year=year),
-                                             auto_archive_duration=THREAD_ARCHIVE_MINUTES)
-        self.log(f"Posted Wrapped {year} message in #{channel.name}", guild)
-
+        # The server card is the announcement's big image; if it fails to render, post without it.
+        file = None
         try:
             image = await self._render_server_card(guild, run)
-            await thread.send(content=self.bot.t('wrapped.server_card_content', gid, year=year),
-                              file=discord.File(io.BytesIO(image), filename='wrapped-server.png'))
+            file = discord.File(io.BytesIO(image), filename='wrapped-server.png')
+            embed.set_image(url='attachment://wrapped-server.png')
         except Exception as e:
-            self.log(f"Failed to post server Wrapped card: {e!r}\n{traceback.format_exc()}", guild)
+            self.log(f"Failed to render server Wrapped card: {e!r}\n{traceback.format_exc()}", guild)
+
+        message = await channel.send(embed=embed, file=file, view=WrappedView(self, gid))
+        await runs.update_one({'_id': run['_id']}, {'$addToSet': {'message_ids': str(message.id)}})
+        # Personal cards are posted in this thread when members click the button.
+        await message.create_thread(name=self.bot.t('wrapped.thread_name', gid, year=year),
+                                    auto_archive_duration=THREAD_ARCHIVE_MINUTES)
+        self.log(f"Posted Wrapped {year} message in #{channel.name}", guild)
         return message
 
     # ------------------------------------------------------------------ button
@@ -345,118 +351,158 @@ class Wrapped(BaseCog):
         stats_col: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_stats')
         rank = await stats_col.count_documents({'year': year, 'messages': {'$gt': stats['messages']}}) + 1
         total = await stats_col.count_documents({'year': year})
-        star_posts, stars = await self._starboard_stats(gid, member.id, start, end)
-        quoted, submitted = await self._quote_stats(gid, member, start, end)
+        star_posts, stars, top_stars = await self._starboard_stats(gid, start, end, member.id)
+        submitted = await self._quotes_submitted(gid, start, end, member.id)
         badge = pick_badge(stats, stars)
 
         partners = Counter()
         for uid, n in [*stats.get('replies_to', []), *stats.get('mentions', [])]:
             partners[uid] += n
         best_friend = await self._display_name(guild, partners.most_common(1)[0][0]) if partners else '—'
+        channels = stats.get('channels', [])
 
-        hours, weekdays, months = stats['hours'], stats['weekdays'], stats['months']
         data = CardData(
-            header=t('header', guild=guild.name, year=year),
-            title=member.display_name,
-            subtitle=t('rank', rank=rank, total=total, days=stats.get('active_days', 0)),
+            **self._card_common(guild, run, stats['months'], stats['hours']),
             avatar=await self._read_asset(member.display_avatar),
-            hero_value=num(stats['messages']),
-            hero_label=t('messages_label'),
-            list_title=t('top_channels'),
-            list_items=[(self._channel_name(guild, cid), num(n)) for cid, n in stats.get('channels', [])[:3]],
-            tiles=[
-                Tile(t('words'), num(stats['words'])),
-                Tile(t('attachments'), num(stats['attachments'])),
-                Tile(t('reactions'), num(stats['reactions_received'])),
-                Tile(t('peak_hour'), f"{_argmax(hours):02d}:00"),
-                Tile(t('favorite_day'), self._weekday(_argmax(weekdays), gid)),
-                Tile(t('favorite_month'), self._month(_argmax(months) + 1, gid).capitalize()),
-                Tile(t('streak'), t('streak_value', days=stats.get('longest_streak', 0))),
-                Tile(t('best_friend'), best_friend),
-                Tile(t('top_emoji'), self._emoji_text(stats.get('emoji', []))),
+            initial=member.display_name[:1],
+            name=t('name', name=member.display_name),
+            subtitle=t('subtitle'),
+            hero=num(stats['messages']),
+            rank=[(t('rank_before'), False), (t('rank_pill', rank=rank, total=total), True), (t('rank_after'), False)],
+            stats=[
+                Stat(t('words'), num(stats['words'])),
+                Stat(t('reactions'), num(stats['reactions_received'])),
+                Stat(t('streak'), t('streak_value', days=stats.get('longest_streak', 0))),
+                Stat(t('best_friend'), best_friend),
+                Stat(t('home'), self._channel_name(guild, channels[0][0]) if channels else '—'),
+                Stat(t('top_emoji'), self._emoji_text(stats.get('emoji', [])) or '—'),
+                Stat(t('starboarded'), t('starboarded_value', posts=num(star_posts))),
+                Stat(t('top_starred'), t('top_starred_value', stars=num(top_stars)) if star_posts else '—'),
+                Stat(t('quotes_sent'), num(submitted)),
             ],
-            extras=t('extras', stars=num(stars), posts=num(star_posts), quoted=num(quoted), submitted=num(submitted)),
-            banner_title=self.bot.t(f'wrapped.badges.{badge}.title', gid),
-            banner_text=self.bot.t(f'wrapped.badges.{badge}.description', gid),
-            footer=self._period_text(start, end, gid),
-            accent=self._accent(gid),
-            fonts=self._fonts(gid),
+            badge_title=self.bot.t(f'wrapped.badges.{badge}.title', gid),
+            badge_text=self.bot.t(f'wrapped.badges.{badge}.description', gid),
+            year_label=t('year_label'),
+            day_label=t('day_label'),
+            top_message=await self._top_message(guild, stats.get('top_message'), 'most_reacted', with_author=False),
         )
         return await asyncio.to_thread(render_card, data)
 
     async def _render_server_card(self, guild: discord.Guild, run: dict) -> bytes:
-        gid, year, server = guild.id, run['year'], run['server']
+        gid, server = guild.id, run['server']
         t = lambda key, **kw: self.bot.t(f'wrapped.card.{key}', gid, **kw)
         num = lambda n: self._num(n, gid)
         start, end = self._period(run, self._tz(gid))
 
-        top_members = [(await self._display_name(guild, uid), num(n)) for uid, n in server.get('top_members', [])[:5]]
+        star_posts, _stars, top_stars = await self._starboard_stats(gid, start, end)
+        submitted = await self._quotes_submitted(gid, start, end)
+        top_members = server.get('top_members', [])
         busiest = server.get('busiest_day')
-        busiest_text = self._date(date.fromisoformat(busiest[0]), gid) if busiest else '—'
-        top_channels = server.get('top_channels', [])
-        if top_channels:
-            banner_title = self._channel_name(guild, top_channels[0][0])
-            banner_text = t('server_banner', messages=num(top_channels[0][1]))
+        channels = server.get('top_channels', [])
+        if top_members:
+            badge_title = t('mvp_title', name=await self._display_name(guild, top_members[0][0]))
+            badge_text = t('mvp_text', messages=num(top_members[0][1]))
         else:
-            banner_title, banner_text = guild.name, ''
+            badge_title, badge_text = '', ''
 
         data = CardData(
-            header=t('header', guild=guild.name, year=year),
-            title=guild.name,
-            subtitle=t('server_subtitle', year=year),
+            **self._card_common(guild, run, server.get('months') or [0] * 12, server['hours']),
             avatar=await self._read_asset(guild.icon),
-            hero_value=num(server['total_messages']),
-            hero_label=t('messages_label'),
-            list_title=t('top_members'),
-            list_items=top_members,
-            tiles=[
-                Tile(t('active_members'), num(server['active_members'])),
-                Tile(t('words'), num(server['total_words'])),
-                Tile(t('attachments'), num(server['total_attachments'])),
-                Tile(t('busiest_day'), busiest_text),
-                Tile(t('peak_hour'), f"{_argmax(server['hours']):02d}:00"),
-                Tile(t('favorite_day'), self._weekday(_argmax(server['weekdays']), gid)),
-                Tile(t('reactions'), num(server['total_reactions'])),
-                Tile(t('channels'), num(server['channel_count'])),
-                Tile(t('top_emoji'), self._emoji_text(server.get('top_emoji', []))),
+            initial=guild.name[:1],
+            name=t('name', name=guild.name),
+            subtitle=t('server_subtitle'),
+            hero=num(server['total_messages']),
+            rank=[(t('server_rank_before'), False),
+                  (t('server_rank_pill', members=num(server['active_members'])), True),
+                  (t('server_rank_after', channels=num(server['channel_count'])), False)],
+            stats=[
+                Stat(t('words'), num(server['total_words'])),
+                Stat(t('reactions'), num(server['total_reactions'])),
+                Stat(t('attachments'), num(server['total_attachments'])),
+                Stat(t('busiest_day'), self._date(date.fromisoformat(busiest[0]), gid) if busiest else '—'),
+                Stat(t('top_channel'), self._channel_name(guild, channels[0][0]) if channels else '—'),
+                Stat(t('top_emoji'), self._emoji_text(server.get('top_emoji', [])) or '—'),
+                Stat(t('starboarded'), t('starboarded_value', posts=num(star_posts))),
+                Stat(t('top_starred'), t('top_starred_value', stars=num(top_stars)) if star_posts else '—'),
+                Stat(t('quotes_sent'), num(submitted)),
             ],
-            extras='',
-            banner_title=banner_title,
-            banner_text=banner_text,
-            footer=self._period_text(start, end, gid),
-            accent=self._accent(gid),
-            fonts=self._fonts(gid),
+            badge_title=badge_title,
+            badge_text=badge_text,
+            year_label=t('server_year_label'),
+            day_label=t('server_day_label'),
+            top_message=await self._top_message(guild, server.get('top_message'), 'most_reacted', with_author=True),
         )
         return await asyncio.to_thread(render_card, data)
 
-    async def _starboard_stats(self, gid: int, user_id: int, start: datetime, end: datetime) -> tuple[int, int]:
-        """(posts, stars) on the starboard for messages sent during the period."""
+    def _card_common(self, guild: discord.Guild, run: dict, months: list[int], hours: list[int]) -> dict:
+        """CardData fields both cards share: fonts, branding and the two charts' notes."""
+        gid = guild.id
+        t = lambda key, **kw: self.bot.t(f'wrapped.card.{key}', gid, **kw)
+        edition = t('edition', yy=f"{run['year'] % 100:02d}")
+        peak_month = _argmax(months)
+        peak_hour = _argmax(hours)
+        avg = average_hour(hours)
+        day_note = [(t('peak_at', time=f'{peak_hour:02d}:00'), CREAM)]
+        if avg is not None:
+            day_note = [(t('average_at'), CREAM), (_clock(avg), SKY), (t('peak_sep'), CREAM)] + day_note
+        return {
+            'fonts': self._fonts(gid),
+            'footer': (guild.name, edition),
+            'watermark': (guild.name.upper(), edition.upper()),
+            'month_labels': [self._month(m, gid)[:1].upper() for m in range(1, 13)],
+            'monthly': months,
+            'year_note': [(t('hottest_month'), CREAM), (self._month(peak_month + 1, gid).capitalize(), YELLOW)],
+            'peak_value': self._num(months[peak_month], gid),
+            'peak_unit': t('peak_unit'),
+            'hours': hours,
+            'avg_hour': avg,
+            'day_note': day_note,
+        }
+
+    async def _top_message(self, guild: discord.Guild, message: dict | None, label_key: str,
+                           with_author: bool) -> TopMessage | None:
+        if not message:
+            return None
+        gid = guild.id
+        t = lambda key, **kw: self.bot.t(f'wrapped.card.{key}', gid, **kw)
+        excerpt = message.get('excerpt') or ''
+        text = await _resolve_discord_mentions(excerpt, guild) if excerpt else t('attachment_only')
+        meta = [self._channel_name(guild, message['channel_id']), self._date(date.fromisoformat(message['date']), gid)]
+        if with_author and message.get('author_id'):
+            meta.insert(0, await self._display_name(guild, message['author_id']))
+        return TopMessage(
+            label=t(label_key),
+            text=text,
+            meta=' · '.join(meta),
+            count=self._num(message['count'], gid),
+            count_label=t('reactions_label'),
+            emoji=self._emoji_text([[e, 0] for e in message.get('emoji', [])]),
+        )
+
+    async def _starboard_stats(self, gid: int, start: datetime, end: datetime,
+                               user_id: int | None = None) -> tuple[int, int, int]:
+        """(posts, total stars, best post's stars) on the starboard for messages sent during the period."""
         collection: AsyncCollection = await self.bot.mongo.get_collection(gid, 'starboard')
-        posts = stars = 0
-        async for entry in collection.find({'author_id': {'$in': [user_id, str(user_id)]}}):
+        query = {'author_id': {'$in': [user_id, str(user_id)]}} if user_id is not None else {}
+        posts = stars = top = 0
+        async for entry in collection.find(query):
             try:
                 sent = discord.utils.snowflake_time(int(entry['original_message_id']))
             except (KeyError, ValueError, TypeError):
                 continue
             if start <= sent < end:
+                count = entry.get('star_count') or 0
                 posts += 1
-                stars += entry.get('star_count') or 0
-        return posts, stars
+                stars += count
+                top = max(top, count)
+        return posts, stars, top
 
-    async def _quote_stats(self, gid: int, member: discord.Member, start: datetime, end: datetime) -> tuple[int, int]:
-        """(quotes attributed to the member, quotes they submitted) during the period."""
+    async def _quotes_submitted(self, gid: int, start: datetime, end: datetime, user_id: int | None = None) -> int:
         collection: AsyncCollection = await self.bot.mongo.get_collection(gid, 'quotes')
-        names = {n.lower() for n in (member.name, member.display_name, member.global_name) if n}
-        mentions = (f'<@{member.id}>', f'<@!{member.id}>')
-        quoted = submitted = 0
         query = {'timestamp': {'$gte': int(start.timestamp() * 1000), '$lt': int(end.timestamp() * 1000)}}
-        async for quote in collection.find(query):
-            if quote.get('submitted_by_id') == str(member.id):
-                submitted += 1
-            author = quote.get('author', '')
-            if any(m in author for m in mentions) or author.strip().lower() in names:
-                quoted += 1
-        return quoted, submitted
+        if user_id is not None:
+            query['submitted_by_id'] = str(user_id)
+        return await collection.count_documents(query)
 
     # ------------------------------------------------------------------ helpers
 
@@ -467,11 +513,15 @@ class Wrapped(BaseCog):
             return timezone.utc
 
     def _accent(self, gid: int) -> tuple[int, int, int]:
-        return hex_to_rgb(self.config.get('accentColor', gid))
+        value = (self.config.get('accentColor', gid) or '').lstrip('#')
+        try:
+            return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
+        except ValueError:
+            return YELLOW
 
     def _fonts(self, gid: int) -> Fonts:
-        return Fonts(self.config.get('fontPathRegular', gid), self.config.get('fontPathBold', gid),
-                     self.config.get('fontPathBlack', gid))
+        return Fonts(self.config.get('fontPathDisplay', gid), self.config.get('fontPathBody', gid),
+                     self.config.get('fontPathName', gid))
 
     @staticmethod
     def _period(run: dict, tz: tzinfo) -> tuple[datetime, datetime]:
@@ -492,7 +542,7 @@ class Wrapped(BaseCog):
     def _period_text(self, start: datetime, end: datetime, gid: int) -> str:
         # The end bound is exclusive (e.g. Jan 1 00:00 of the next year), so show the day before it.
         last = (end - timedelta(seconds=1)).date()
-        return self.bot.t('wrapped.card.footer', gid, start=self._date(start.date(), gid), end=self._date(last, gid))
+        return self.bot.t('wrapped.embed_footer', gid, start=self._date(start.date(), gid), end=self._date(last, gid))
 
     def _channel_name(self, guild: discord.Guild, channel_id) -> str:
         channel = guild.get_channel_or_thread(int(channel_id))
@@ -509,6 +559,7 @@ class Wrapped(BaseCog):
         return member.display_name if member else self.bot.t('wrapped.unknown_user', guild.id)
 
     def _emoji_text(self, pairs: list) -> str:
+        """Up to 3 emoji, space separated ('' when none can be shown)."""
         # Custom emoji the bot can't see (deleted, or from servers it isn't in) would render as raw IDs.
         shown = []
         for value, _count in pairs:
@@ -518,7 +569,7 @@ class Wrapped(BaseCog):
             shown.append(value)
             if len(shown) == 3:
                 break
-        return ' '.join(shown) or '—'
+        return ' '.join(shown)
 
     @staticmethod
     async def _read_asset(asset: discord.Asset | None) -> bytes | None:
