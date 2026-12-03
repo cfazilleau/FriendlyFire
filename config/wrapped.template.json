@@ -1,0 +1,16 @@
+{
+    "global": {
+        "timezone": "UTC",
+        "excludedChannels": [],
+        "accentColor": "#1DB954",
+        "fontPathRegular": "assets/fonts/Montserrat-Regular.ttf",
+        "fontPathBold": "assets/fonts/Montserrat-Bold.ttf",
+        "fontPathBlack": "assets/fonts/Montserrat-ExtraBold.ttf"
+    },
+    "guilds": {
+        "123456789": {
+            "timezone": "Europe/Paris",
+            "excludedChannels": ["channel_id_here"]
+        }
+    }
+}

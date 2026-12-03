@@ -17,3 +17,5 @@ Pillow==12.2.0
 pilmoji==2.0.5
 python-i18n==0.3.9
 python-dotenv==1.2.1
+emoji==2.15.0
+tzdata==2025.2

@@ -68,6 +68,7 @@ cogs/<cog_name>/<cog_name>.py   ← Must define the setup(bot) entry point
 | `locale` | `cogs/locale/locale.py` | Admin commands to set and query the preferred guild language. |
 | `sos` | `cogs/sos/sos.py` | Anonymous `/sos` distress reports; a second report inside the time window applies slowmode and alerts moderators. |
 | `threads` | `cogs/threads/threads.py` | "Move to Thread" message command — relocates a conversation into a new thread. |
+| `wrapped` | `cogs/wrapped/wrapped.py` | Yearly "Wrapped" recap. `/wrapped start` crawls the year's message history (optionally one channel only, for a test run) into Mongo, then posts a message with a button; each click renders the member's personal stats card (`cogs/wrapped/wrapped_image.py`) into the message's thread, next to a server-wide card. |
 
 ---
 
@@ -79,6 +80,7 @@ Stateful Discord components (like dropdowns and buttons) are organized alongside
 - `cogs/quotes/check_quotes_view.py` — Moderation interface for quote submissions.
 - `cogs/threads/views.py` — Persistent confirmation view (registered in `on_ready` via `bot.add_view`).
 - `cogs/threads/modal.py` — Modal collecting the new thread's name.
+- `cogs/wrapped/views.py` — Persistent "Open my Wrapped" button (registered in `on_ready` via `bot.add_view`).
 
 ---
 
@@ -90,6 +92,9 @@ Each guild is isolated in its own database named `str(guild_id)`. Active collect
 - `topics` — `{ messageId: str, channelId: str, roleId: str, roleName: str }`
 - `quotes` — `{ quote: str, author: str, submitted_by: str, upvoted_by: list[str], downvoted_by: list[str], ... }`
 - `starboard` — `{ original_message_id: str, starboard_message_id: str, channel_id: str, author_id: int, star_count: int }` (`star_count` is missing on legacy entries until `/starboard refresh` or the next reaction)
+
+- `wrapped_runs` — `{ year: int, period_start: datetime, period_end: datetime, crawled_at: datetime, scope_channel_id: str | None, message_ids: list[str], server: {...totals and top lists} }` (`scope_channel_id` is set for single-channel test runs, which `/wrapped post` refuses to publish)
+- `wrapped_stats` — `{ year: int, user_id: str, messages, words, attachments, reactions_received, emoji_total, hours: [24], weekdays: [7], months: [12], active_days, longest_streak, partners, channels/replies_to/mentions/emoji: [[key, count], ...] (top 5), cards: { <wrapped message id>: <card jump url> } }`, unique on `(year, user_id)`; replaced wholesale by each crawl
 
 > `sos` keeps request windows **in memory only** (per-channel dict) and `threads` stores no
 > persistent data — neither uses a MongoDB collection.
