@@ -71,6 +71,8 @@ class Fonts:
 class Stat:
     label: str
     value: str
+    face: bool = False             # draw a small round picture before the value (the best friend)
+    avatar: bytes | None = None    # that picture; None draws the value's initial instead
 
 
 @dataclass
@@ -299,9 +301,10 @@ def _measure(draw: ImageDraw.ImageDraw, text: str, font) -> float:
 
 def _ptext(pm: Pilmoji, xy, text: str, font, fill):
     text = _fix(text, font)
-    # pilmoji places emoji relative to the surrounding glyph box; on an emoji-only line that box
-    # is empty and the emoji land ~0.7em too low, so pull them back up.
-    dy = -round(font.size * 0.7) if _is_emoji_only(text) else -round(font.size * 0.1)
+    # pilmoji places emoji relative to the surrounding glyph box; on an emoji-only line that box is
+    # empty and the emoji land too low. Measured: 0.86 em up centres them on the capitals of text drawn
+    # at the same y, so an emoji stat lines up with the text stats next to it.
+    dy = -round(font.size * 0.86) if _is_emoji_only(text) else -round(font.size * 0.1)
     if _translucent(fill):
         # ImageDraw writes RGBA pixels as they are instead of blending them: draw opaque on a layer,
         # then fade the layer in.
@@ -868,8 +871,23 @@ def render_card(data: CardData) -> bytes:
             sy = grid_y + r * 77
             _tracked(draw, (sx, sy), _ellipsize(draw, stat.label.upper(), label_font, col_w, 3), label_font,
                      _rgba(YELLOW), 3)
-            value_font = _fit(draw, stat.value, fonts, 'display', 700, 32, col_w, 20)
-            _ptext(pm, (sx, sy + 24), _ellipsize(draw, stat.value, value_font, col_w), value_font, _rgba(CREAM))
+            text_x, text_w = sx, col_w
+            if stat.face:
+                # A small round picture (the best friend's avatar) with a warm glow, before the value. It
+                # follows the name's size: a long name shrinks, and the picture with it.
+                size = 38
+                value_font = _fit(draw, stat.value, fonts, 'display', 700, 32, col_w - size - 12, 20)
+                size = min(38, round(value_font.size * 1.15))
+                text_x, text_w = sx + size + 10, col_w - size - 10
+            value_font = _fit(draw, stat.value, fonts, 'display', 700, 32, text_w, 20)
+            if stat.face:
+                # Centred on the capitals, which sit 0.625 em below where the line is drawn.
+                fy = round(sy + 24 + value_font.size * 0.625 - size / 2)
+                glow = Image.new('RGBA', img.size, (0, 0, 0, 0))
+                ImageDraw.Draw(glow).ellipse((sx, fy, sx + size, fy + size), fill=_rgba((255, 150, 30), 0.65))
+                img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(9)))
+                _round_avatar(img, stat.avatar, stat.value, fonts, round(sx), fy, size)
+            _ptext(pm, (text_x, sy + 24), _ellipsize(draw, stat.value, value_font, text_w), value_font, _rgba(CREAM))
 
         for i, line in enumerate(desc):
             # A soft dark halo keeps the text readable over the brightest part of the fire.

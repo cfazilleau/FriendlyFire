@@ -364,14 +364,14 @@
             "excluded_channel": "%{target} est maintenant exclu du Wrapped. Ça prendra effet au prochain `/wrapped crawl`.",
             "included_channel": "%{target} sera de nouveau pris en compte au prochain `/wrapped crawl`.",
             "excluded_message": {
-                "zero": "Le message %{target} est maintenant exclu du Wrapped : les prochaines analyses ne le compteront plus.",
-                "one": "Le message %{target} est maintenant exclu du Wrapped : les prochaines analyses ne le compteront plus, et il a été retiré de la carte où il apparaissait (elle sera refaite au prochain clic).",
-                "many": "Le message %{target} est maintenant exclu du Wrapped : les prochaines analyses ne le compteront plus, et il a été retiré des %{count} cartes où il apparaissait (elles seront refaites au prochain clic)."
+                "zero": "Le message %{target} ne sera plus jamais mis en avant. Il compte toujours dans les stats.",
+                "one": "Le message %{target} ne sera plus jamais mis en avant (il compte toujours dans les stats). Sur la carte où il était mis en avant, le message suivant le plus réactionné prend sa place ; elle sera refaite au prochain clic.",
+                "many": "Le message %{target} ne sera plus jamais mis en avant (il compte toujours dans les stats). Sur les %{count} cartes où il était mis en avant, le message suivant le plus réactionné prend sa place ; elles seront refaites au prochain clic."
             },
-            "included_message": "Le message %{target} sera de nouveau compté au prochain `/wrapped crawl`.",
+            "included_message": "Le message %{target} pourra de nouveau être mis en avant au prochain `/wrapped crawl`.",
             "exclusion_unchanged": "Rien à changer pour %{target}.",
             "invalid_message": "Ça ne ressemble pas à un lien ou à un ID de message.",
-            "exclusions_list": "**Exclus du Wrapped**\nSalons : %{channels}\nMessages : %{messages}",
+            "exclusions_list": "**Exclus du Wrapped**\nSalons : %{channels}\nMessages jamais mis en avant : %{messages}",
             "exclusions_empty": "Rien n'est exclu du Wrapped.",
             "review_running": "Une relecture est déjà en cours d'envoi.",
             "review_started": "Je génère toutes les cartes : elles arrivent dans vos messages privés.",
@@ -388,7 +388,32 @@
             "review_card": "**#%{rank} %{name}** · %{messages} · %{badge}",
             "review_link": "Message mis en avant : %{url}",
             "review_no_link": "Pas de message mis en avant.",
-            "card_link": "Ton message le plus impactant : %{url}"
+            "card_link": "Ton message le plus impactant : %{url}",
+            "review_intro_member": "Relecture du Wrapped %{year} de %{name}…",
+            "review_member_missing": "%{name} n'a pas de stats pour le Wrapped %{year} (aucun message dans cette analyse).",
+            "review": {
+                "line": "%{label} : %{value}",
+                "stats_title": "**Stats**",
+                "server_stats_title": "**Stats du serveur**",
+                "messages": "Messages",
+                "emoji_sent": "Emojis envoyés",
+                "active_days": "Jours actifs",
+                "partners": "Personnes à qui il a répondu ou qu'il a mentionnées",
+                "channels": "Salons",
+                "channels_crawled": "Salons lus",
+                "replied_to": "Répond le plus à",
+                "mentioned": "Mentionne le plus",
+                "top_members": "Membres les plus actifs",
+                "active_members": "Membres actifs",
+                "busiest_month": "Mois le plus actif",
+                "average_time": "Heure moyenne des messages",
+                "peak_hour": "Heure de pointe",
+                "badge": "Badge",
+                "badges": "Badges attribués",
+                "top_title": "**Top 5 des messages**",
+                "top_line": "%{rank}. **%{count}** %{label} · %{where} : « %{excerpt} » %{url}",
+                "no_top": "Aucun message avec des réactions."
+            }
         }
     }
 }

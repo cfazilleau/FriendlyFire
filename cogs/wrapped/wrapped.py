@@ -136,6 +136,18 @@ def readable_name_color(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
     return tuple(round(v * 255) for v in colorsys.hls_to_rgb(h, 0.6, s))
 
 
+def _chunks(lines: list[str], limit: int = 1900):
+    """Join lines into messages under Discord's 2000 characters, never splitting a line."""
+    chunk = ''
+    for line in lines:
+        if chunk and len(chunk) + 1 + len(line) > limit:
+            yield chunk
+            chunk = ''
+        chunk = f'{chunk}\n{line}' if chunk else line[:limit]
+    if chunk:
+        yield chunk
+
+
 def _clock(hour: float) -> str:
     minutes = round(hour * 60) % (24 * 60)
     return f'{minutes // 60:02d}:{minutes % 60:02d}'
@@ -197,6 +209,7 @@ class Wrapped(BaseCog):
         self._crawls: dict[int, asyncio.Task] = {}
         self._pending_cards: set[tuple[int, int]] = set()
         self._reviews: set[int] = set()
+        self._emoji_exists: dict[int, bool] = {}  # custom emoji id -> its picture is on Discord's CDN
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -279,24 +292,26 @@ class Wrapped(BaseCog):
         task.cancel()
         await ctx.respond(self.bot.t('wrapped.cancelled', ctx.guild_id))
 
-    @wrappedGroup.command(name="exclude", description="Leave a channel or a message out of the Wrapped")
+    @wrappedGroup.command(name="exclude", description="Leave a channel out of the Wrapped, or never highlight a message")
     @option(name="channel", description="Channel to leave out of the next crawls", required=False,
             input_type=discord.abc.GuildChannel)
-    @option(name="message", description="Link or ID of a message to leave out", required=False, input_type=str)
+    @option(name="message", description="Link or ID of a message never to highlight (it still counts)", required=False,
+            input_type=str)
     async def exclude(self, ctx: discord.ApplicationContext, channel: discord.abc.GuildChannel = None,
                       message: str = None):
         await ctx.defer(ephemeral=True)
         await ctx.respond(await self._set_exclusion(ctx, channel, message, excluded=True))
 
-    @wrappedGroup.command(name="include", description="Bring back a channel or a message left out of the Wrapped")
+    @wrappedGroup.command(name="include", description="Bring back a channel, or let a message be highlighted again")
     @option(name="channel", description="Channel to crawl again", required=False, input_type=discord.abc.GuildChannel)
-    @option(name="message", description="Link or ID of a message to count again", required=False, input_type=str)
+    @option(name="message", description="Link or ID of a message that can be highlighted again", required=False,
+            input_type=str)
     async def include(self, ctx: discord.ApplicationContext, channel: discord.abc.GuildChannel = None,
                       message: str = None):
         await ctx.defer(ephemeral=True)
         await ctx.respond(await self._set_exclusion(ctx, channel, message, excluded=False))
 
-    @wrappedGroup.command(name="exclusions", description="List the channels and messages left out of the Wrapped")
+    @wrappedGroup.command(name="exclusions", description="List the excluded channels and the messages never highlighted")
     async def exclusions(self, ctx: discord.ApplicationContext):
         await ctx.defer(ephemeral=True)
         gid = ctx.guild_id
@@ -308,20 +323,23 @@ class Wrapped(BaseCog):
         await ctx.respond(self.bot.t('wrapped.exclusions_list', gid, channels=', '.join(channels) or '—',
                                      messages=', '.join(messages) or '—'))
 
-    @commands.message_command(name="Exclude from Wrapped", name_localizations={"fr": "Exclure du Wrapped"},
+    @commands.message_command(name="Hide from Wrapped highlights", name_localizations={"fr": "Ne pas mettre en avant"},
                               contexts={discord.InteractionContextType.guild})
     @default_permissions(administrator=True)
     async def exclude_message_command(self, ctx: discord.ApplicationContext, message: discord.Message):
         await ctx.defer(ephemeral=True)
         await ctx.respond(await self._set_exclusion(ctx, None, str(message.id), excluded=True))
 
-    @wrappedGroup.command(name="review", description="Get every member's Wrapped card and the server card by DM")
+    @wrappedGroup.command(name="review", description="Get the Wrapped cards, all their stats and top messages by DM")
     @option(name="year", description="Year to review (defaults to the latest crawled year)", required=False,
             input_type=int)
-    async def review(self, ctx: discord.ApplicationContext, year: int = None):
+    @option(name="member", description="Only this member (defaults to everyone, plus the server card)", required=False,
+            input_type=discord.Member)
+    async def review(self, ctx: discord.ApplicationContext, year: int = None, member: discord.Member = None):
         await ctx.defer(ephemeral=True)
         gid = ctx.guild_id
-        self.log(f"Wrapped review requested by {ctx.author.name}. year={year}", ctx.guild)
+        self.log(f"Wrapped review requested by {ctx.author.name}. year={year} member={getattr(member, 'name', None)}",
+                 ctx.guild)
         if gid in self._reviews:
             await ctx.respond(self.bot.t('wrapped.review_running', gid))
             return
@@ -335,7 +353,7 @@ class Wrapped(BaseCog):
             return
         self._reviews.add(gid)
         await ctx.respond(self.bot.t('wrapped.review_started', gid))
-        task = asyncio.create_task(self._send_review(ctx, run))
+        task = asyncio.create_task(self._send_review(ctx, run, member))
         task.add_done_callback(lambda _t, g=gid: self._reviews.discard(g))
 
     async def _set_exclusion(self, ctx: discord.ApplicationContext, channel, message: str | None,
@@ -382,39 +400,76 @@ class Wrapped(BaseCog):
         return False
 
     async def _forget_message(self, gid: int, message_id: str) -> int:
-        """Take an excluded message off the saved Wrapped right away (the next crawl skips it anyway): it stops
-        being anyone's top message, and their personal card can be made again without it. Returns how many
-        members' stats it was on."""
-        pattern = {'$regex': f'/{message_id}$'}
-        stats: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_stats')
-        runs: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_runs')
-        result = await stats.update_many({'top_message.url': pattern},
-                                         {'$set': {'top_message': None}, '$unset': {'cards': ''}})
-        await runs.update_many({'server.top_message.url': pattern}, {'$set': {'server.top_message': None}})
-        return result.modified_count
+        """Take a message that must never be highlighted off the saved Wrapped right away (the next crawls won't
+        pick it anyway): it leaves every top 5, and where it was the highlighted message the next most reacted
+        one takes its place (none if the crawl predates the top 5). Those members' cards can be made again.
+        Returns how many members it was the highlighted message of."""
+        suffix = f'/{message_id}'
 
-    async def _send_review(self, ctx: discord.ApplicationContext, run: dict):
+        def is_it(message):
+            return bool(message) and str(message.get('url') or '').endswith(suffix)
+
+        stats: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_stats')
+        highlighted = 0
+        async for doc in stats.find({}):
+            tops = doc.get('top_messages') or []
+            if not is_it(doc.get('top_message')) and not any(is_it(m) for m in tops):
+                continue
+            kept = [m for m in tops if not is_it(m)]
+            update = {'$set': {'top_messages': kept}}
+            if is_it(doc.get('top_message')):
+                update['$set']['top_message'] = kept[0] if kept else None
+                update['$unset'] = {'cards': ''}
+                highlighted += 1
+            await stats.update_one({'_id': doc['_id']}, update)
+
+        runs: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_runs')
+        async for run in runs.find({}):
+            server = run.get('server') or {}
+            tops = server.get('top_messages') or []
+            if is_it(server.get('top_message')) or any(is_it(m) for m in tops):
+                kept = [m for m in tops if not is_it(m)]
+                update = {'server.top_messages': kept}
+                if is_it(server.get('top_message')):
+                    update['server.top_message'] = kept[0] if kept else None
+                await runs.update_one({'_id': run['_id']}, {'$set': update})
+        return highlighted
+
+    async def _send_review(self, ctx: discord.ApplicationContext, run: dict, only: discord.Member | None = None):
         """DM the admin the server card, then the card of every member still on the server (most active
-        first), one per message with a link to its highlighted message, for review. Nothing is posted on
-        the server and no card is marked as sent."""
+        first), or only `only`'s card. Each card comes with a link to its highlighted message, then a message
+        with all its stats and top 5 messages. Nothing is posted on the server and no card is marked as sent."""
         guild, user, gid = ctx.guild, ctx.author, ctx.guild_id
         say = lambda key, **kw: self.bot.t(f'wrapped.{key}', gid, **kw)
         stats_col: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_stats')
         members = [doc async for doc in stats_col.find({'year': run['year']})]
         members.sort(key=lambda d: -d.get('messages', 0))
+        ranked = list(enumerate(members, start=1))  # the rank shown on the card counts everyone
+        if only is not None:
+            ranked = [(rank, doc) for rank, doc in ranked if doc['user_id'] == str(only.id)]
 
         def link(message: dict | None) -> str:
             return say('review_link', url=message['url']) if message and message.get('url') else say('review_no_link')
 
+        async def send_text(lines: list[str]):
+            for chunk in _chunks(lines):
+                await user.send(chunk)
+
         try:
-            status = await user.send(say('review_intro', year=run['year']))
-            server_png = await self._render_server_card(guild, run)
-            await user.send(f"{say('review_server')}\n{link(run['server'].get('top_message'))}",
-                            file=discord.File(io.BytesIO(server_png), filename='wrapped-server.png'))
+            if only is not None and not ranked:
+                await user.send(say('review_member_missing', name=only.display_name, year=run['year']))
+                return
+            status = await user.send(say('review_intro' if only is None else 'review_intro_member', year=run['year'],
+                                         name=getattr(only, 'display_name', '')))
+            if only is None:
+                server_png = await self._render_server_card(guild, run)
+                await user.send(f"{say('review_server')}\n{link(run['server'].get('top_message'))}",
+                                file=discord.File(io.BytesIO(server_png), filename='wrapped-server.png'))
+                await send_text(await self._server_details(guild, run))
 
             sent, left = 0, 0
-            for rank, stats in enumerate(members, start=1):  # the rank shown on the card counts everyone
-                member = await self._find_member(guild, int(stats['user_id']))
+            for rank, stats in ranked:
+                member = only or await self._find_member(guild, int(stats['user_id']))
                 if member is None:  # left the server: no card for them
                     left += 1
                     continue
@@ -426,6 +481,7 @@ class Wrapped(BaseCog):
                 name = re.sub(r'[^\w.-]+', '_', member.name).strip('_') or stats['user_id']
                 await user.send(f"{caption}\n{link(stats.get('top_message'))}",
                                 file=discord.File(io.BytesIO(png), filename=f'{rank:03d}-{name}.png'))
+                await send_text(await self._member_details(guild, stats, run, rank, len(members)))
                 sent += 1
                 if sent % 10 == 0:
                     await status.edit(content=say('review_progress', year=run['year'], done=sent))
@@ -443,6 +499,124 @@ class Wrapped(BaseCog):
                 await user.send(say('review_failed', error=str(e)[:200]))
             except discord.HTTPException:
                 pass
+
+    async def _member_details(self, guild: discord.Guild, stats: dict, run: dict, rank: int, total: int) -> list[str]:
+        """Every stat of a member's Wrapped and their top 5 messages, as lines for the review DM."""
+        gid = guild.id
+        rv = lambda key, **kw: self.bot.t(f'wrapped.review.{key}', gid, **kw)
+        card = lambda key, **kw: self.bot.t(f'wrapped.card.{key}', gid, **kw)
+        num = lambda n: self._num(n, gid)
+        line = lambda label, value: rv('line', label=label, value=value)
+        start, end = self._period(run, self._tz(gid))
+        uid = int(stats['user_id'])
+        posts, stars, top_stars = await self._starboard_stats(gid, start, end, uid)
+        quotes = await self._quotes_submitted(gid, start, end, uid)
+        months = stats.get('months') or [0] * 12
+        hours = stats.get('hours') or [0] * 24
+        avg = average_hour(hours)
+        badge = stats.get('badge')
+        lines = [
+            rv('stats_title'),
+            line(rv('messages'), f"{num(stats.get('messages', 0))} · #{rank}/{total}"),
+            line(card('words'), num(stats.get('words', 0))),
+            line(card('reactions'), num(stats.get('reactions_received', 0))),
+            line(card('attachments'), num(stats.get('attachments', 0))),
+            line(rv('emoji_sent'), num(stats.get('emoji_total', 0))),
+            line(rv('active_days'), num(stats.get('active_days', 0))),
+            line(card('streak'), card('streak_value', days=num(stats.get('longest_streak', 0)),
+                                      count=stats.get('longest_streak', 0))),
+            line(rv('partners'), num(stats.get('partners', 0))),
+            line(rv('channels'), await self._ranked_text(guild, stats.get('channels'), 'channel')),
+            line(rv('replied_to'), await self._ranked_text(guild, stats.get('replies_to'), 'member')),
+            line(rv('mentioned'), await self._ranked_text(guild, stats.get('mentions'), 'member')),
+            line(card('top_emoji'), await self._ranked_text(guild, stats.get('emoji'), 'emoji')),
+            line(rv('busiest_month'), f"{self._month(_argmax(months) + 1, gid)} ({num(max(months))})" if any(months) else '—'),
+            line(rv('average_time'), _clock(avg) if avg is not None else '—'),
+            line(rv('peak_hour'), f'{_argmax(hours):02d}:00' if any(hours) else '—'),
+            line(card('starboarded'), f"{card('starboarded_value', posts=num(posts), count=posts)} · {num(stars)} ⭐ · "
+                                      f"{card('top_starred')} {num(top_stars)} ⭐"),
+            line(card('quotes_sent'), num(quotes)),
+            line(rv('badge'), self.bot.t(f'wrapped.badges.{badge}.title', gid) if badge else '—'),
+        ]
+        return lines + await self._top_lines(guild, stats.get('top_messages') or
+                                             ([stats['top_message']] if stats.get('top_message') else []), False)
+
+    async def _server_details(self, guild: discord.Guild, run: dict) -> list[str]:
+        """Every stat of the server's Wrapped and its top 5 messages, as lines for the review DM."""
+        gid = guild.id
+        server = run['server']
+        rv = lambda key, **kw: self.bot.t(f'wrapped.review.{key}', gid, **kw)
+        card = lambda key, **kw: self.bot.t(f'wrapped.card.{key}', gid, **kw)
+        num = lambda n: self._num(n, gid)
+        line = lambda label, value: rv('line', label=label, value=value)
+        start, end = self._period(run, self._tz(gid))
+        posts, stars, top_stars = await self._starboard_stats(gid, start, end)
+        quotes = await self._quotes_submitted(gid, start, end)
+        months = server.get('months') or [0] * 12
+        hours = server.get('hours') or [0] * 24
+        avg = average_hour(hours)
+        busiest = server.get('busiest_day')
+        badges = server.get('badges') or {}
+        lines = [
+            rv('server_stats_title'),
+            line(rv('messages'), num(server.get('total_messages', 0))),
+            line(card('words'), num(server.get('total_words', 0))),
+            line(card('reactions'), num(server.get('total_reactions', 0))),
+            line(card('attachments'), num(server.get('total_attachments', 0))),
+            line(rv('active_members'), num(server.get('active_members', 0))),
+            line(rv('channels_crawled'), num(server.get('channel_count', 0))),
+            line(rv('channels'), await self._ranked_text(guild, server.get('top_channels'), 'channel')),
+            line(rv('top_members'), await self._ranked_text(guild, server.get('top_members'), 'member')),
+            line(card('top_emoji'), await self._ranked_text(guild, server.get('top_emoji'), 'emoji')),
+            line(card('busiest_day'), f"{self._date(date.fromisoformat(busiest[0]), gid)} ({num(busiest[1])})" if busiest else '—'),
+            line(rv('busiest_month'), f"{self._month(_argmax(months) + 1, gid)} ({num(max(months))})" if any(months) else '—'),
+            line(rv('average_time'), _clock(avg) if avg is not None else '—'),
+            line(rv('peak_hour'), f'{_argmax(hours):02d}:00' if any(hours) else '—'),
+            line(card('starboarded'), f"{card('starboarded_value', posts=num(posts), count=posts)} · {num(stars)} ⭐ · "
+                                      f"{card('top_starred')} {num(top_stars)} ⭐"),
+            line(card('quotes_sent'), num(quotes)),
+            line(rv('badges'), ', '.join(f"{self.bot.t(f'wrapped.badges.{b}.title', gid)} {n}"
+                                         for b, n in sorted(badges.items(), key=lambda kv: -kv[1])) or '—'),
+        ]
+        return lines + await self._top_lines(guild, server.get('top_messages') or
+                                             ([server['top_message']] if server.get('top_message') else []), True)
+
+    async def _ranked_text(self, guild: discord.Guild, pairs, kind: str) -> str:
+        """'#general (1 200), #memes (300)' from stored [[key, count], ...] pairs."""
+        parts = []
+        for key, count in pairs or []:
+            if kind == 'channel':
+                label = self._channel_name(guild, key)
+            elif kind == 'member':
+                label = await self._display_name(guild, key)
+            else:
+                label = key
+            parts.append(f'{label} ({self._num(count, guild.id)})')
+        return ', '.join(parts) or '—'
+
+    async def _top_lines(self, guild: discord.Guild, messages: list[dict], with_author: bool) -> list[str]:
+        """The top 5 messages, one line each: reactions, author (server), where, when, excerpt and link."""
+        gid = guild.id
+        rv = lambda key, **kw: self.bot.t(f'wrapped.review.{key}', gid, **kw)
+        card = lambda key, **kw: self.bot.t(f'wrapped.card.{key}', gid, **kw)
+        if not messages:
+            return [rv('top_title'), rv('no_top')]
+        lines = [rv('top_title')]
+        for i, m in enumerate(messages, start=1):
+            excerpt = ' '.join((m.get('excerpt') or '').split())
+            if len(excerpt) > 90:
+                excerpt = excerpt[:89].rstrip() + '…'
+            if not excerpt:
+                excerpt = card('forwarded_only') if m.get('forwarded') and not m.get('attachments') else card('attachment_only')
+            where = [self._channel_name(guild, m['channel_id']), self._date(date.fromisoformat(m['date']), gid)]
+            if m.get('forwarded'):
+                where.insert(0, card('forwarded'))
+            if with_author and m.get('author_id'):
+                where.insert(0, await self._display_name(guild, m['author_id']))
+            lines.append(rv('top_line', rank=i, count=self._num(m['count'], gid),
+                            label=card('reactions_label', count=m['count']), where=' · '.join(where),
+                            excerpt=excerpt, url=m.get('url') or ''))
+        return lines
 
     @staticmethod
     async def _find_member(guild: discord.Guild, uid: int) -> discord.Member | None:
@@ -635,7 +809,13 @@ class Wrapped(BaseCog):
         partners = Counter()
         for uid, n in [*stats.get('replies_to', []), *stats.get('mentions', [])]:
             partners[uid] += n
-        best_friend = await self._display_name(guild, partners.most_common(1)[0][0]) if partners else '—'
+        best_friend = Stat(t('best_friend'), '—')
+        if partners:
+            friend_id = partners.most_common(1)[0][0]
+            friend = await self._find_member(guild, int(friend_id))
+            name = friend.display_name if friend else await self._display_name(guild, friend_id)
+            best_friend = Stat(t('best_friend'), name, face=True,
+                               avatar=await self._read_asset(friend.display_avatar) if friend else None)
         channels = stats.get('channels', [])
 
         data = CardData(
@@ -653,9 +833,9 @@ class Wrapped(BaseCog):
                 Stat(t('words'), num(stats['words'])),
                 Stat(t('reactions'), num(stats['reactions_received'])),
                 Stat(t('streak'), t('streak_value', days=num(stats.get('longest_streak', 0)), count=stats.get('longest_streak', 0))),
-                Stat(t('best_friend'), best_friend),
+                best_friend,
                 Stat(t('home'), self._channel_name(guild, channels[0][0]) if channels else '—'),
-                Stat(t('top_emoji'), self._emoji_text(stats.get('emoji', [])) or '—'),
+                Stat(t('top_emoji'), await self._emoji_text(stats.get('emoji', [])) or '—'),
                 Stat(t('starboarded'), t('starboarded_value', posts=num(star_posts), count=star_posts)),
                 Stat(t('top_starred'), t('top_starred_value', stars=num(top_stars)) if star_posts else '—'),
                 Stat(t('quotes_sent'), num(submitted)),
@@ -714,7 +894,7 @@ class Wrapped(BaseCog):
                 Stat(t('attachments'), num(server['total_attachments'])),
                 Stat(t('busiest_day'), self._date(date.fromisoformat(busiest[0]), gid) if busiest else '—'),
                 Stat(t('top_channel'), self._channel_name(guild, channels[0][0]) if channels else '—'),
-                Stat(t('top_emoji'), self._emoji_text(server.get('top_emoji', [])) or '—'),
+                Stat(t('top_emoji'), await self._emoji_text(server.get('top_emoji', [])) or '—'),
                 Stat(t('starboarded'), t('starboarded_value', posts=num(star_posts), count=star_posts)),
                 Stat(t('server_top_starred'), t('top_starred_value', stars=num(top_stars)) if star_posts else '—'),
                 Stat(t('quotes_sent'), num(submitted)),
@@ -787,7 +967,7 @@ class Wrapped(BaseCog):
             meta=' · '.join(meta),
             count=self._num(message['count'], gid),
             count_label=t('reactions_label', count=message['count']),
-            emoji=self._emoji_text([[e, 0] for e in message.get('emoji', [])]),
+            emoji=await self._emoji_text([[e, 0] for e in message.get('emoji', [])]),
         )
 
     async def _starboard_stats(self, gid: int, start: datetime, end: datetime,
@@ -920,18 +1100,33 @@ class Wrapped(BaseCog):
                 member = self.bot.get_user(uid)
         return member.display_name if member else self.bot.t('wrapped.unknown_user', guild.id)
 
-    def _emoji_text(self, pairs: list) -> str:
+    async def _emoji_text(self, pairs: list) -> str:
         """Up to 3 emoji, space separated ('' when none can be shown)."""
-        # Custom emoji the bot can't see (deleted, or from servers it isn't in) would render as raw IDs.
         shown = []
         for value, _count in pairs:
             match = CUSTOM_EMOJI_ID.fullmatch(value)
-            if match and self.bot.get_emoji(int(match.group(1))) is None:
+            if match and not await self._custom_emoji_exists(int(match.group(1))):
                 continue
             shown.append(value)
             if len(shown) == 3:
                 break
         return ' '.join(shown)
+
+    async def _custom_emoji_exists(self, emoji_id: int) -> bool:
+        """Whether a custom emoji's picture can be drawn. The renderer fetches it from Discord's CDN, which
+        serves every emoji, from any server; only a deleted one is missing there (and would otherwise be
+        drawn as its raw ID). Checked once per emoji."""
+        if self.bot.get_emoji(emoji_id) is not None:
+            return True
+        if emoji_id not in self._emoji_exists:
+            try:
+                await self.bot.http.get_from_cdn(f'https://cdn.discordapp.com/emojis/{emoji_id}.png')
+                self._emoji_exists[emoji_id] = True
+            except discord.NotFound:
+                self._emoji_exists[emoji_id] = False
+            except Exception:
+                return False  # network trouble: leave it out this time, try again next card
+        return self._emoji_exists[emoji_id]
 
     @staticmethod
     async def _read_asset(asset: discord.Asset | None) -> bytes | None:
