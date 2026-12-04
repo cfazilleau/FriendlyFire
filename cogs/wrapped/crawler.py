@@ -48,6 +48,7 @@ class UserAggregate:
     mentions: Counter = field(default_factory=Counter)
     emoji: Counter = field(default_factory=Counter)
     top_message: dict | None = None  # most reacted message, see WrappedCrawler._summary
+    top_messages: list[dict] = field(default_factory=list)  # the TOP_N most reacted, top_message first
 
     def to_document(self, year: int, user_id: int) -> dict:
         return {
@@ -69,6 +70,7 @@ class UserAggregate:
             'partners': len(set(self.replies_to) | set(self.mentions)),
             'emoji': _top(self.emoji),
             'top_message': self.top_message,
+            'top_messages': self.top_messages,
             'cards': {},
         }
 
@@ -81,6 +83,7 @@ class CrawlResult:
     emoji: Counter
     channel_count: int
     top_message: dict | None = None
+    top_messages: list[dict] = field(default_factory=list)
 
     def user_documents(self, year: int) -> list[dict]:
         return [agg.to_document(year, uid) for uid, agg in self.users.items()]
@@ -97,6 +100,7 @@ class CrawlResult:
             'weekdays': [sum(u.weekdays[d] for u in users) for d in range(7)],
             'months': [sum(u.months[m] for u in users) for m in range(12)],
             'top_message': self.top_message,
+            'top_messages': self.top_messages,
             'active_members': len(self.users),
             'channel_count': self.channel_count,
             'top_members': _top(Counter({uid: u.messages for uid, u in self.users.items()})),
@@ -109,6 +113,13 @@ class CrawlResult:
 # Message flag set on forwarded messages: their content sits in a "snapshot" of the original, which
 # py-cord 2.6 does not read (the message itself has no content or attachments).
 HAS_SNAPSHOT = 1 << 14
+
+
+def _keep_top(ranked: list[dict], summary: dict, n: int = TOP_N):
+    """Insert a message summary into a most-reacted-first list kept to n entries."""
+    ranked.append(summary)
+    ranked.sort(key=lambda s: -s['count'])  # stable: on a tie, the message already there stays first
+    del ranked[n:]
 
 
 def _excerpt(content: str | None) -> str:
@@ -134,6 +145,7 @@ class WrappedCrawler:
         self.day_totals: Counter = Counter()
         self.emoji_totals: Counter = Counter()
         self.top_message: dict | None = None
+        self.top_messages: list[dict] = []
         self.scanned = 0
         self._last_progress = 0.0
 
@@ -188,7 +200,7 @@ class WrappedCrawler:
         await self._report(len(channels), len(channels), '', force=True)
         await self._resolve_forwards()
         return CrawlResult(self.users, self.channel_totals, self.day_totals, self.emoji_totals, len(channels),
-                           self.top_message)
+                           self.top_message, self.top_messages)
 
     async def _report(self, done: int, total: int, name: str, force: bool = False):
         now = time.monotonic()
@@ -214,12 +226,16 @@ class WrappedCrawler:
         agg.attachments += len(message.attachments)
         reactions = sum(r.count for r in message.reactions)
         agg.reactions_received += reactions
-        # An excluded message still counts everywhere; it just can never be the highlighted message.
+        # An excluded message still counts everywhere; it just can never be a highlighted message.
         highlightable = message.id not in self.excluded_messages
-        if reactions and highlightable and (agg.top_message is None or reactions > agg.top_message['count']):
-            agg.top_message = self._summary(message, channel, local, reactions)
-            if self.top_message is None or reactions > self.top_message['count']:
-                self.top_message = {**agg.top_message, 'author_id': str(author.id)}
+        if reactions and highlightable and (len(agg.top_messages) < TOP_N or reactions > agg.top_messages[-1]['count']):
+            summary = self._summary(message, channel, local, reactions)
+            _keep_top(agg.top_messages, summary)
+            agg.top_message = agg.top_messages[0]
+            # Not in this member's top 5, it can't be in the server's either: only check when it is.
+            if len(self.top_messages) < TOP_N or reactions > self.top_messages[-1]['count']:
+                _keep_top(self.top_messages, {**summary, 'author_id': str(author.id)})
+                self.top_message = self.top_messages[0]
         agg.channels[channel_id] += 1
         agg.hours[local.hour] += 1
         agg.weekdays[local.weekday()] += 1
@@ -262,7 +278,7 @@ class WrappedCrawler:
     async def _resolve_forwards(self):
         """Fill in the text of forwarded top messages from Discord's raw message (one request each, only
         for the few messages that ended up on a card)."""
-        summaries = [agg.top_message for agg in self.users.values() if agg.top_message] + [self.top_message]
+        summaries = [s for agg in self.users.values() for s in agg.top_messages] + self.top_messages
         fetched: dict[int, dict | None] = {}
         for summary in summaries:
             if not summary or '_source' not in summary:

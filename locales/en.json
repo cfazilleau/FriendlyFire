@@ -360,8 +360,8 @@
       "included_channel": "%{target} is back in the Wrapped from the next `/wrapped crawl`.",
       "excluded_message": {
         "zero": "Message %{target} will never be shown as a highlighted message. It still counts in the stats.",
-        "one": "Message %{target} will never be shown as a highlighted message (it still counts in the stats). It was taken off the card it was highlighted on, which will be made again on the next click; the next `/wrapped crawl` will pick another message.",
-        "many": "Message %{target} will never be shown as a highlighted message (it still counts in the stats). It was taken off the %{count} cards it was highlighted on, which will be made again on the next click; the next `/wrapped crawl` will pick other messages."
+        "one": "Message %{target} will never be shown as a highlighted message (it still counts in the stats). On the card it was highlighted on, the next most reacted message takes its place; that card will be made again on the next click.",
+        "many": "Message %{target} will never be shown as a highlighted message (it still counts in the stats). On the %{count} cards it was highlighted on, the next most reacted message takes its place; those cards will be made again on the next click."
       },
       "included_message": "Message %{target} can be highlighted again from the next `/wrapped crawl`.",
       "exclusion_unchanged": "Nothing to change for %{target}.",
@@ -383,7 +383,32 @@
       "review_card": "**#%{rank} %{name}** · %{messages} · %{badge}",
       "review_link": "Highlighted message: %{url}",
       "review_no_link": "No highlighted message.",
-      "card_link": "Your most impactful message: %{url}"
+      "card_link": "Your most impactful message: %{url}",
+      "review_intro_member": "Wrapped %{year} review of %{name}'s card…",
+      "review_member_missing": "%{name} has no Wrapped %{year} stats (no messages in that crawl).",
+      "review": {
+        "line": "%{label}: %{value}",
+        "stats_title": "**Stats**",
+        "server_stats_title": "**Server stats**",
+        "messages": "Messages",
+        "emoji_sent": "Emoji sent",
+        "active_days": "Active days",
+        "partners": "People replied to or mentioned",
+        "channels": "Channels",
+        "channels_crawled": "Channels read",
+        "replied_to": "Replied to most",
+        "mentioned": "Mentioned most",
+        "top_members": "Most active members",
+        "active_members": "Active members",
+        "busiest_month": "Busiest month",
+        "average_time": "Average message time",
+        "peak_hour": "Peak hour",
+        "badge": "Badge",
+        "badges": "Badges given",
+        "top_title": "**Top 5 messages**",
+        "top_line": "%{rank}. **%{count}** %{label} · %{where}: “%{excerpt}” %{url}",
+        "no_top": "No message with reactions."
+      }
     }
   }
 }
