@@ -271,7 +271,9 @@
                 },
                 "average_short": "Moyenne ",
                 "peak_short": "pic %{time}",
-                "server_footer": "%{edition}"
+                "server_footer": "%{edition}",
+                "forwarded": "Transféré",
+                "forwarded_only": "[message transféré]"
             },
             "badges": {
                 "starboard_legend": {
@@ -357,7 +359,28 @@
                     "one": "%{n} salon",
                     "many": "%{n} salons"
                 }
-            }
+            },
+            "exclude_need_target": "Choisissez un salon ou donnez le lien ou l'ID d'un message.",
+            "excluded_channel": "%{target} est maintenant exclu du Wrapped. Ça prendra effet au prochain `/wrapped crawl`.",
+            "included_channel": "%{target} sera de nouveau pris en compte au prochain `/wrapped crawl`.",
+            "excluded_message": {
+                "zero": "Le message %{target} est maintenant exclu du Wrapped : les prochaines analyses ne le compteront plus.",
+                "one": "Le message %{target} est maintenant exclu du Wrapped : les prochaines analyses ne le compteront plus, et il a été retiré de la carte où il apparaissait (elle sera refaite au prochain clic).",
+                "many": "Le message %{target} est maintenant exclu du Wrapped : les prochaines analyses ne le compteront plus, et il a été retiré des %{count} cartes où il apparaissait (elles seront refaites au prochain clic)."
+            },
+            "included_message": "Le message %{target} sera de nouveau compté au prochain `/wrapped crawl`.",
+            "exclusion_unchanged": "Rien à changer pour %{target}.",
+            "invalid_message": "Ça ne ressemble pas à un lien ou à un ID de message.",
+            "exclusions_list": "**Exclus du Wrapped**\nSalons : %{channels}\nMessages : %{messages}",
+            "exclusions_empty": "Rien n'est exclu du Wrapped.",
+            "review_running": "Une relecture est déjà en cours d'envoi.",
+            "review_started": "Je génère toutes les cartes : elles arrivent dans vos messages privés.",
+            "review_intro": "Relecture du Wrapped %{year} : la carte du serveur, puis %{count} cartes de membres, des plus actifs aux moins actifs…",
+            "review_server": "La carte du serveur :",
+            "review_progress": "Relecture du Wrapped %{year} : %{done}/%{count} cartes de membres envoyées…",
+            "review_done": "Relecture du Wrapped %{year} terminée : %{count} cartes de membres envoyées (%{skipped} ignorées : plus sur Discord).",
+            "review_dm_closed": "Je ne peux pas vous envoyer de message privé. Autorisez les MP des membres de ce serveur puis réessayez.",
+            "review_failed": "La relecture du Wrapped s'est arrêtée : %{error}"
         }
     }
 }
