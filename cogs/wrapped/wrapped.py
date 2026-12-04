@@ -808,7 +808,13 @@ class Wrapped(BaseCog):
         partners = Counter()
         for uid, n in [*stats.get('replies_to', []), *stats.get('mentions', [])]:
             partners[uid] += n
-        best_friend = await self._display_name(guild, partners.most_common(1)[0][0]) if partners else '—'
+        best_friend = Stat(t('best_friend'), '—')
+        if partners:
+            friend_id = partners.most_common(1)[0][0]
+            friend = await self._find_member(guild, int(friend_id))
+            name = friend.display_name if friend else await self._display_name(guild, friend_id)
+            best_friend = Stat(t('best_friend'), name, face=True,
+                               avatar=await self._read_asset(friend.display_avatar) if friend else None)
         channels = stats.get('channels', [])
 
         data = CardData(
@@ -826,7 +832,7 @@ class Wrapped(BaseCog):
                 Stat(t('words'), num(stats['words'])),
                 Stat(t('reactions'), num(stats['reactions_received'])),
                 Stat(t('streak'), t('streak_value', days=num(stats.get('longest_streak', 0)), count=stats.get('longest_streak', 0))),
-                Stat(t('best_friend'), best_friend),
+                best_friend,
                 Stat(t('home'), self._channel_name(guild, channels[0][0]) if channels else '—'),
                 Stat(t('top_emoji'), self._emoji_text(stats.get('emoji', [])) or '—'),
                 Stat(t('starboarded'), t('starboarded_value', posts=num(star_posts), count=star_posts)),
