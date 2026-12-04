@@ -3,6 +3,7 @@ import colorsys
 import io
 import math
 import re
+import time
 import traceback
 from bisect import bisect_left, bisect_right
 from collections import Counter
@@ -49,8 +50,6 @@ SPREAD_SLACK = 1  # among the k most active members, a badge is given at most ce
 THREAD_ARCHIVE_MINUTES = 10080  # one week
 CUSTOM_EMOJI_ID = re.compile(r'<a?:\w+:(\d+)>')
 MESSAGE_REF = re.compile(r'(?:channels/\d+/\d+/)?(\d{15,25})/?$')  # a message link or a bare message id
-REVIEW_BATCH_BYTES = 9 * 1024 * 1024  # stay under Discord's 10 MB per message for bots in DMs
-REVIEW_BATCH_FILES = 10
 
 
 def badge_metrics(stats: dict, stars: int, quotes: int) -> dict:
@@ -147,6 +146,42 @@ def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
+class CrawlStatus:
+    """The crawl's private progress reply. Discord only lets the bot edit an ephemeral reply through the
+    interaction, and only for 15 minutes, while a crawl can take much longer: past that, progress stops
+    updating and the final result (done, cancelled, failed) is sent by DM instead, so it is never lost."""
+    EDIT_WINDOW = 14 * 60  # seconds: a margin under Discord's 15 minutes
+
+    def __init__(self, interaction: discord.Interaction, user: discord.abc.User):
+        self.interaction = interaction
+        self.user = user
+        self.started = time.monotonic()
+
+    def _editable(self) -> bool:
+        return time.monotonic() - self.started < self.EDIT_WINDOW
+
+    async def update(self, content: str):
+        """Progress: best effort, dropped once the reply can no longer be edited."""
+        if self._editable():
+            try:
+                await self.interaction.edit_original_response(content=content)
+            except discord.HTTPException:
+                pass
+
+    async def finish(self, content: str):
+        """The final result: in the reply while it can be edited, else by DM."""
+        if self._editable():
+            try:
+                await self.interaction.edit_original_response(content=content)
+                return
+            except discord.HTTPException:
+                pass
+        try:
+            await self.user.send(content)
+        except discord.HTTPException:
+            pass
+
+
 class Wrapped(BaseCog):
     def __init__(self, bot: FriendlyFire):
         super().__init__(bot, 'wrapped', {
@@ -177,13 +212,12 @@ class Wrapped(BaseCog):
 
     # ------------------------------------------------------------------ commands
 
-    @wrappedGroup.command(name="crawl", description="Read the year's messages and save the Wrapped stats (progress shows in this channel)")
+    @wrappedGroup.command(name="crawl", description="Read the year's messages and save the Wrapped stats (progress shown only to you)")
     @option(name="year", description="Year to recap (defaults to the current year)", required=False, input_type=int, min_value=2015)
     async def crawl(self, ctx: discord.ApplicationContext, year: int = None):
         gid = ctx.guild_id
         self.log(f"Wrapped crawl issued by {ctx.author.name} in #{ctx.channel.name}. year={year}", ctx.guild)
 
-        # Quick checks first, answered privately; the public reply below becomes the progress message.
         if gid in self._crawls:
             await ctx.respond(self.bot.t('wrapped.already_running', gid), ephemeral=True)
             return
@@ -197,13 +231,11 @@ class Wrapped(BaseCog):
         start = datetime(year, 1, 1, tzinfo=tz)
         end = min(datetime(year + 1, 1, 1, tzinfo=tz), now)
 
-        await ctx.respond(self.bot.t('wrapped.progress_starting', gid, year=year))
-        reply = await ctx.interaction.original_response()
-        # Interaction tokens expire after 15 minutes and a crawl can take hours, so edit the reply
-        # through the channel (as the bot's own message) rather than through the interaction.
-        progress = ctx.channel.get_partial_message(reply.id)
+        # Progress is a private reply; see CrawlStatus for crawls longer than Discord lets it be edited.
+        await ctx.respond(self.bot.t('wrapped.progress_starting', gid, year=year), ephemeral=True)
+        status = CrawlStatus(ctx.interaction, ctx.author)
 
-        task = asyncio.create_task(self._crawl(ctx.guild, progress, year, start, end))
+        task = asyncio.create_task(self._crawl(ctx.guild, status, year, start, end))
         self._crawls[gid] = task
         task.add_done_callback(lambda _t, g=gid: self._crawls.pop(g, None))
 
@@ -362,41 +394,43 @@ class Wrapped(BaseCog):
         return result.modified_count
 
     async def _send_review(self, ctx: discord.ApplicationContext, run: dict):
-        """DM the admin the server card and every member's card (most active first), for review. Nothing is
-        posted on the server and no card is marked as sent."""
+        """DM the admin the server card, then the card of every member still on the server (most active
+        first), one per message with a link to its highlighted message, for review. Nothing is posted on
+        the server and no card is marked as sent."""
         guild, user, gid = ctx.guild, ctx.author, ctx.guild_id
         say = lambda key, **kw: self.bot.t(f'wrapped.{key}', gid, **kw)
         stats_col: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_stats')
         members = [doc async for doc in stats_col.find({'year': run['year']})]
         members.sort(key=lambda d: -d.get('messages', 0))
-        try:
-            status = await user.send(say('review_intro', year=run['year'], count=len(members)))
-            server_png = await self._render_server_card(guild, run)
-            await user.send(say('review_server'), file=discord.File(io.BytesIO(server_png), filename='wrapped-server.png'))
 
-            batch, lines, size, sent, skipped = [], [], 0, 0, 0
-            for rank, stats in enumerate(members, start=1):
-                person = await self._find_person(guild, int(stats['user_id']))
-                if person is None:
-                    skipped += 1
+        def link(message: dict | None) -> str:
+            return say('review_link', url=message['url']) if message and message.get('url') else say('review_no_link')
+
+        try:
+            status = await user.send(say('review_intro', year=run['year']))
+            server_png = await self._render_server_card(guild, run)
+            await user.send(f"{say('review_server')}\n{link(run['server'].get('top_message'))}",
+                            file=discord.File(io.BytesIO(server_png), filename='wrapped-server.png'))
+
+            sent, left = 0, 0
+            for rank, stats in enumerate(members, start=1):  # the rank shown on the card counts everyone
+                member = await self._find_member(guild, int(stats['user_id']))
+                if member is None:  # left the server: no card for them
+                    left += 1
                     continue
-                png = await self._render_user_card(guild, person, stats, run)
-                if batch and (len(batch) >= REVIEW_BATCH_FILES or size + len(png) > REVIEW_BATCH_BYTES):
-                    await user.send('\n'.join(lines), files=batch)
-                    batch, lines, size = [], [], 0
-                name = re.sub(r'[^\w.-]+', '_', person.name).strip('_') or stats['user_id']
-                batch.append(discord.File(io.BytesIO(png), filename=f'{rank:03d}-{name}.png'))
+                png = await self._render_user_card(guild, member, stats, run)
                 badge = stats.get('badge')
-                badge_title = self.bot.t(f'wrapped.badges.{badge}.title', gid) if badge else '—'
-                lines.append(f"#{rank} {person.display_name} · {self._num(stats.get('messages', 0), gid)} · {badge_title}")
-                size += len(png)
+                caption = say('review_card', rank=rank, name=member.display_name,
+                              messages=self._count('messages', stats.get('messages', 0), gid),
+                              badge=self.bot.t(f'wrapped.badges.{badge}.title', gid) if badge else '—')
+                name = re.sub(r'[^\w.-]+', '_', member.name).strip('_') or stats['user_id']
+                await user.send(f"{caption}\n{link(stats.get('top_message'))}",
+                                file=discord.File(io.BytesIO(png), filename=f'{rank:03d}-{name}.png'))
                 sent += 1
                 if sent % 10 == 0:
-                    await status.edit(content=say('review_progress', year=run['year'], done=sent, count=len(members)))
-            if batch:
-                await user.send('\n'.join(lines), files=batch)
-            await status.edit(content=say('review_done', year=run['year'], count=sent, skipped=skipped))
-            self.log(f"Wrapped review sent to {user.name}: {sent} cards, {skipped} skipped", guild)
+                    await status.edit(content=say('review_progress', year=run['year'], done=sent))
+            await status.edit(content=say('review_done', year=run['year'], sent=sent, count=left, left=left))
+            self.log(f"Wrapped review sent to {user.name}: {sent} cards, {left} members who left skipped", guild)
         except discord.Forbidden:
             self.log(f"Wrapped review: cannot DM {user.name}", guild)
             try:
@@ -410,17 +444,14 @@ class Wrapped(BaseCog):
             except discord.HTTPException:
                 pass
 
-    async def _find_person(self, guild: discord.Guild, uid: int):
-        """The member, or the user if they left the server, or None if Discord doesn't know them anymore."""
+    @staticmethod
+    async def _find_member(guild: discord.Guild, uid: int) -> discord.Member | None:
+        """The member if they are still on the server, else None."""
         member = guild.get_member(uid)
         if member is not None:
             return member
         try:
             return await guild.fetch_member(uid)
-        except discord.HTTPException:
-            pass
-        try:
-            return await self.bot.fetch_user(uid)
         except discord.HTTPException:
             return None
 
@@ -437,16 +468,12 @@ class Wrapped(BaseCog):
 
     # ------------------------------------------------------------------ crawl
 
-    async def _crawl(self, guild: discord.Guild, progress: discord.PartialMessage, year: int, start: datetime, end: datetime):
+    async def _crawl(self, guild: discord.Guild, status: CrawlStatus, year: int, start: datetime, end: datetime):
         gid = guild.id
 
         async def on_progress(done: int, total: int, name: str, scanned: int):
-            text = self.bot.t('wrapped.progress', gid, year=year, done=done, total=total,
-                              channel=name or '…', messages=self._num(scanned, gid), count=scanned)
-            try:
-                await progress.edit(content=text)
-            except discord.HTTPException:
-                pass
+            await status.update(self.bot.t('wrapped.progress', gid, year=year, done=done, total=total,
+                                           channel=name or '…', messages=self._num(scanned, gid), count=scanned))
 
         excluded = {int(c) for c in self.config.get('excludedChannels', gid) or [] if str(c).isdigit()}
         excluded_messages = {int(m) for m in self.config.get('excludedMessages', gid) or [] if str(m).isdigit()}
@@ -464,23 +491,16 @@ class Wrapped(BaseCog):
             await asyncio.shield(self._save_run(gid, year, start, end, docs, server))
 
             if not docs:
-                await progress.edit(content=self.bot.t('wrapped.progress_empty', gid, year=year))
+                await status.finish(self.bot.t('wrapped.progress_empty', gid, year=year))
                 return
-            await progress.edit(content=self.bot.t('wrapped.progress_done', gid, year=year,
-                                                   **self._server_counts(server, gid)))
+            await status.finish(self.bot.t('wrapped.progress_done', gid, year=year, **self._server_counts(server, gid)))
         except asyncio.CancelledError:
             self.log("Wrapped crawl cancelled", guild)
-            try:
-                await progress.edit(content=self.bot.t('wrapped.progress_cancelled', gid))
-            except discord.HTTPException:
-                pass
+            await status.finish(self.bot.t('wrapped.progress_cancelled', gid))
             raise
         except Exception as e:
             self.log(f"Wrapped crawl failed: {e!r}\n{traceback.format_exc()}", guild)
-            try:
-                await progress.edit(content=self.bot.t('wrapped.progress_failed', gid, error=str(e)[:200]))
-            except discord.HTTPException:
-                pass
+            await status.finish(self.bot.t('wrapped.progress_failed', gid, error=str(e)[:200]))
 
     async def _save_run(self, gid: int, year: int, start: datetime, end: datetime, docs: list[dict], server: dict):
         stats: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_stats')
@@ -564,8 +584,12 @@ class Wrapped(BaseCog):
         try:
             thread = await self._get_thread(interaction.message, year)
             image = await self._render_user_card(guild, user, stats, run)
+            content = self.bot.t('wrapped.card_content', gid, user=user.mention, year=year)
+            top = stats.get('top_message')
+            if top and top.get('url'):
+                content += '\n' + self.bot.t('wrapped.card_link', gid, url=top['url'])
             card = await thread.send(
-                content=self.bot.t('wrapped.card_content', gid, user=user.mention, year=year),
+                content=content,
                 file=discord.File(io.BytesIO(image), filename='wrapped.png'),
                 allowed_mentions=discord.AllowedMentions(users=[user]),
             )

@@ -375,12 +375,20 @@
             "exclusions_empty": "Rien n'est exclu du Wrapped.",
             "review_running": "Une relecture est déjà en cours d'envoi.",
             "review_started": "Je génère toutes les cartes : elles arrivent dans vos messages privés.",
-            "review_intro": "Relecture du Wrapped %{year} : la carte du serveur, puis %{count} cartes de membres, des plus actifs aux moins actifs…",
-            "review_server": "La carte du serveur :",
-            "review_progress": "Relecture du Wrapped %{year} : %{done}/%{count} cartes de membres envoyées…",
-            "review_done": "Relecture du Wrapped %{year} terminée : %{count} cartes de membres envoyées (%{skipped} ignorées : plus sur Discord).",
+            "review_intro": "Relecture du Wrapped %{year} : la carte du serveur, puis une carte par membre encore sur le serveur, des plus actifs aux moins actifs…",
+            "review_server": "**La carte du serveur**",
+            "review_progress": "Relecture du Wrapped %{year} : %{done} cartes de membres envoyées…",
+            "review_done": {
+                "zero": "Relecture du Wrapped %{year} terminée : %{sent} cartes de membres envoyées.",
+                "one": "Relecture du Wrapped %{year} terminée : %{sent} cartes de membres envoyées (1 membre ignoré : il a quitté le serveur).",
+                "many": "Relecture du Wrapped %{year} terminée : %{sent} cartes de membres envoyées (%{left} membres ignorés : ils ont quitté le serveur)."
+            },
             "review_dm_closed": "Je ne peux pas vous envoyer de message privé. Autorisez les MP des membres de ce serveur puis réessayez.",
-            "review_failed": "La relecture du Wrapped s'est arrêtée : %{error}"
+            "review_failed": "La relecture du Wrapped s'est arrêtée : %{error}",
+            "review_card": "**#%{rank} %{name}** · %{messages} · %{badge}",
+            "review_link": "Message mis en avant : %{url}",
+            "review_no_link": "Pas de message mis en avant.",
+            "card_link": "Ton message le plus impactant : %{url}"
         }
     }
 }
