@@ -269,7 +269,9 @@
         },
         "average_short": "Average ",
         "peak_short": "peak %{time}",
-        "server_footer": "%{edition}"
+        "server_footer": "%{edition}",
+        "forwarded": "Forwarded",
+        "forwarded_only": "[forwarded message]"
       },
       "badges": {
         "starboard_legend": {
@@ -352,7 +354,28 @@
           "one": "%{n} channel",
           "many": "%{n} channels"
         }
-      }
+      },
+      "exclude_need_target": "Pick a channel or give a message link or ID.",
+      "excluded_channel": "%{target} is now left out of the Wrapped. It takes effect on the next `/wrapped crawl`.",
+      "included_channel": "%{target} is back in the Wrapped from the next `/wrapped crawl`.",
+      "excluded_message": {
+        "zero": "Message %{target} is now left out of the Wrapped: the next crawls won't count it.",
+        "one": "Message %{target} is now left out of the Wrapped: the next crawls won't count it, and it was taken off the card it was on (that card will be made again on the next click).",
+        "many": "Message %{target} is now left out of the Wrapped: the next crawls won't count it, and it was taken off the %{count} cards it was on (they will be made again on the next click)."
+      },
+      "included_message": "Message %{target} will be counted again from the next `/wrapped crawl`.",
+      "exclusion_unchanged": "Nothing to change for %{target}.",
+      "invalid_message": "That doesn't look like a message link or ID.",
+      "exclusions_list": "**Left out of the Wrapped**\nChannels: %{channels}\nMessages: %{messages}",
+      "exclusions_empty": "Nothing is left out of the Wrapped.",
+      "review_running": "A review is already being sent.",
+      "review_started": "Rendering every card: they will arrive in your DMs.",
+      "review_intro": "Wrapped %{year} review: the server card, then %{count} member cards, most active first…",
+      "review_server": "The server card:",
+      "review_progress": "Wrapped %{year} review: %{done}/%{count} member cards sent…",
+      "review_done": "Wrapped %{year} review done: %{count} member cards sent (%{skipped} skipped: no longer on Discord).",
+      "review_dm_closed": "I can't send you DMs. Allow DMs from this server's members and try again.",
+      "review_failed": "The Wrapped review stopped: %{error}"
     }
   }
 }
