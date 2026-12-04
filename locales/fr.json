@@ -170,6 +170,194 @@
             "btn_hide_payload": "Masquer les détails",
             "btn_delete": "Supprimer",
             "btn_reroll": "Relancer"
+        },
+        "wrapped": {
+            "button": "Ouvrir mon Wrapped",
+            "thousands_separator": " ",
+            "date_format": "%{day} %{month}",
+            "unknown_user": "Membre inconnu",
+            "deleted_channel": "#salon-supprimé",
+            "already_running": "Une analyse Wrapped est déjà en cours sur ce serveur. Utilisez `/wrapped cancel` pour l'arrêter.",
+            "not_running": "Aucune analyse Wrapped n'est en cours.",
+            "cancelled": "Annulation de l'analyse Wrapped…",
+            "wrong_channel": "Lancez cette commande dans un salon textuel classique : le message Wrapped a besoin d'un fil.",
+            "missing_permissions": "J'ai besoin des permissions pour envoyer des messages, intégrer des liens, joindre des fichiers, créer des fils publics et envoyer des messages dans les fils dans %{channel}.",
+            "invalid_year": "L'année %{year} n'a pas encore commencé !",
+            "no_data": "Pas encore de données Wrapped. Lancez d'abord `/wrapped crawl`.",
+            "posted": "Wrapped publié : %{url}",
+            "progress_starting": "Préparation du Wrapped %{year} : liste des salons…",
+            "progress": {
+                "zero": "Préparation du Wrapped %{year} : salon %{done}/%{total} (%{channel}), %{messages} message lu pour l'instant…",
+                "one": "Préparation du Wrapped %{year} : salon %{done}/%{total} (%{channel}), %{messages} message lu pour l'instant…",
+                "many": "Préparation du Wrapped %{year} : salon %{done}/%{total} (%{channel}), %{messages} messages lus pour l'instant…"
+            },
+            "progress_empty": "Wrapped %{year} : aucun message trouvé sur cette période.",
+            "progress_cancelled": "Analyse Wrapped annulée.",
+            "progress_failed": "L'analyse Wrapped a échoué : %{error}",
+            "embed_title": "%{server_name} Wrapped %{year}",
+            "embed_description": "L'année touche à sa fin ! C'est l'heure de se remémorer les bons moments de cette année %{year}.\n\nCliquez sur le bouton pour obtenir votre Wrapped.",
+            "thread_name": "Wrapped %{year}",
+            "card_content": "%{user}, voici ton année %{year} sur le serveur.",
+            "run_not_found": "Ce Wrapped n'est plus disponible.",
+            "no_stats": "Vous n'avez envoyé aucun message en %{year}, il n'y a rien à récapituler. 🙈",
+            "already_has_card": "Vous avez déjà votre Wrapped : %{url}",
+            "card_in_progress": "Votre Wrapped est en cours de création, patience…",
+            "card_ready": "Votre Wrapped est prêt : %{url}",
+            "card_error": "Une erreur est survenue lors de la création de votre Wrapped. Réessayez plus tard.",
+            "card": {
+                "edition": "Wrapped ’%{yy}",
+                "name": "%{name},",
+                "subtitle": "tu as envoyé",
+                "server_subtitle": "ensemble, vous avez envoyé",
+                "rank_before": {
+                    "one": "message. Tu es ",
+                    "many": "messages. Tu es "
+                },
+                "rank_pill": "#%{rank} sur %{total}",
+                "rank_after": " du serveur.",
+                "words": "Mots écrits",
+                "reactions": "Réactions",
+                "attachments": "Pièces jointes",
+                "streak": "Série",
+                "streak_value": {
+                    "one": "%{days} jour",
+                    "many": "%{days} jours"
+                },
+                "best_friend": "Meilleur pote",
+                "home": "Ta planque",
+                "top_channel": "Le QG",
+                "top_emoji": "Emojis prefs",
+                "busiest_day": "Jour record",
+                "starboarded": "Starboard",
+                "starboarded_value": {
+                    "zero": "%{posts} post",
+                    "one": "%{posts} post",
+                    "many": "%{posts} posts"
+                },
+                "top_starred": "Record",
+                "top_starred_value": "%{stars} ⭐",
+                "quotes_sent": "Quotes",
+                "year_label": "Ton année",
+                "server_year_label": "L’année du serveur",
+                "hottest_month": "Mois le plus chaud : ",
+                "peak_unit": {
+                    "one": "message",
+                    "many": "messages"
+                },
+                "day_label": "Ta journée",
+                "server_day_label": "La journée",
+                "average_at": "Message moyen à ",
+                "peak_sep": " · ",
+                "peak_at": "pic à %{time}",
+                "most_reacted": "Ton message le plus impactant",
+                "reactions_label": {
+                    "one": "réaction",
+                    "many": "réactions"
+                },
+                "attachment_only": "[pièce jointe]",
+                "server_hero_after": {
+                    "one": "message sur l'année.",
+                    "many": "messages sur l'année."
+                },
+                "server_top_starred": "Star du board",
+                "server_most_reacted": "Le message le plus impactant",
+                "created_in": "Créé en",
+                "members": "Membres",
+                "podium_label": "Le podium",
+                "podium_note": "Les membres les plus actifs",
+                "podium_unit": {
+                    "one": "message",
+                    "many": "messages"
+                },
+                "average_short": "Moyenne ",
+                "peak_short": "pic %{time}",
+                "server_footer": "%{edition}"
+            },
+            "badges": {
+                "starboard_legend": {
+                    "title": "Légende du Starboard",
+                    "description": "Tes messages ont récolté tellement d'étoiles que le starboard devrait te payer un loyer."
+                },
+                "quotes_spy": {
+                    "title": "Espion du serveur",
+                    "description": "Notre Alice Huang à nous : tu as tellement posté de quotes qu'on se demande si tu n'as pas mis le serveur sur écoute."
+                },
+                "streak_master": {
+                    "title": "Streak Freak",
+                    "description": "Un mois ou plus à poster tous les jours sans exception. Sortir dehors ? Connais pas."
+                },
+                "night_owl": {
+                    "title": "Oiseau de nuit",
+                    "description": "Plus de 40 % de tes messages ont été envoyés entre 22 h et 5 h. Le sommeil, c'est optionnel."
+                },
+                "early_bird": {
+                    "title": "Lève-tôt",
+                    "description": "Tu discutais déjà avant que la plupart aient bu leur café."
+                },
+                "novelist": {
+                    "title": "Le Romancier",
+                    "description": "Pourquoi un mot quand vingt suffisent ? Tes messages sont des dissertations."
+                },
+                "media_maven": {
+                    "title": "Pro des médias",
+                    "description": "Une image vaut mille mots, et tu en as posté beaucoup."
+                },
+                "emoji_enthusiast": {
+                    "title": "Accro aux emojis",
+                    "description": "Les mots, c'est surfait. Ton jeu d'emojis était au top toute l'année."
+                },
+                "social_butterfly": {
+                    "title": "Papillon social",
+                    "description": "Tu as répondu à et mentionné plus de monde qu'on ne peut en compter."
+                },
+                "regular": {
+                    "title": "L'Habitué",
+                    "description": "Tu étais là, jour après jour. Le serveur ne serait pas le même sans toi."
+                }
+            },
+            "weekdays": {
+                "monday": "Lundi",
+                "tuesday": "Mardi",
+                "wednesday": "Mercredi",
+                "thursday": "Jeudi",
+                "friday": "Vendredi",
+                "saturday": "Samedi",
+                "sunday": "Dimanche"
+            },
+            "months": {
+                "january": "janvier",
+                "february": "février",
+                "march": "mars",
+                "april": "avril",
+                "may": "mai",
+                "june": "juin",
+                "july": "juillet",
+                "august": "août",
+                "september": "septembre",
+                "october": "octobre",
+                "november": "novembre",
+                "december": "décembre"
+            },
+            "crawl_in_progress": "Une analyse Wrapped est encore en cours. Attendez qu'elle se termine avant de publier.",
+            "progress_done": "✅ Le Wrapped %{year} est prêt : %{messages} de %{members} dans %{channels}. Lancez `/wrapped post` dans le salon où le bouton doit apparaître.",
+            "embed_footer": "Du %{start} au %{end} · FriendlyFire",
+            "count": {
+                "messages": {
+                    "zero": "%{n} message",
+                    "one": "%{n} message",
+                    "many": "%{n} messages"
+                },
+                "members": {
+                    "zero": "%{n} membre",
+                    "one": "%{n} membre",
+                    "many": "%{n} membres"
+                },
+                "channels": {
+                    "zero": "%{n} salon",
+                    "one": "%{n} salon",
+                    "many": "%{n} salons"
+                }
+            }
         }
     }
 }

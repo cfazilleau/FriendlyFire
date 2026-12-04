@@ -170,6 +170,189 @@
       "btn_hide_payload": "Hide Payload",
       "btn_delete": "Delete",
       "btn_reroll": "Reroll"
+    },
+    "wrapped": {
+      "button": "Open my Wrapped",
+      "thousands_separator": ",",
+      "date_format": "%{month} %{day}",
+      "unknown_user": "Unknown member",
+      "deleted_channel": "#deleted-channel",
+      "already_running": "A Wrapped crawl is already running on this server. Use `/wrapped cancel` to stop it.",
+      "not_running": "No Wrapped crawl is running.",
+      "cancelled": "Cancelling the Wrapped crawl…",
+      "wrong_channel": "Run this command in a regular text channel: the Wrapped message needs a thread.",
+      "missing_permissions": "I need to send messages, embed links, attach files, create public threads and send messages in threads in %{channel}.",
+      "invalid_year": "%{year} hasn't started yet!",
+      "no_data": "No Wrapped data yet. Run `/wrapped crawl` first.",
+      "posted": "Wrapped posted: %{url}",
+      "progress_starting": "Preparing Wrapped %{year}: listing channels…",
+      "progress": {
+        "one": "Preparing Wrapped %{year}: channel %{done}/%{total} (%{channel}), %{messages} message read so far…",
+        "many": "Preparing Wrapped %{year}: channel %{done}/%{total} (%{channel}), %{messages} messages read so far…"
+      },
+      "progress_empty": "Wrapped %{year}: no messages found for this period.",
+      "progress_cancelled": "Wrapped crawl cancelled.",
+      "progress_failed": "Wrapped crawl failed: %{error}",
+      "embed_title": "%{server_name} Wrapped %{year}",
+      "embed_description": "The year is wrapping up! Time to look back on the best moments of %{year}.\n\nClick the button to get your Wrapped.",
+      "thread_name": "Wrapped %{year}",
+      "card_content": "%{user}, here's your %{year} on the server.",
+      "run_not_found": "This Wrapped is no longer available.",
+      "no_stats": "You didn't post any messages in %{year}, so there's nothing to wrap. 🙈",
+      "already_has_card": "You already have your Wrapped: %{url}",
+      "card_in_progress": "Your Wrapped is being made, hang on…",
+      "card_ready": "Your Wrapped is ready: %{url}",
+      "card_error": "Something went wrong while making your Wrapped. Please try again later.",
+      "card": {
+        "edition": "Wrapped ’%{yy}",
+        "name": "%{name},",
+        "subtitle": "you sent",
+        "server_subtitle": "together, you sent",
+        "rank_before": {
+          "one": "message. You’re ",
+          "many": "messages. You’re "
+        },
+        "rank_pill": "#%{rank} of %{total}",
+        "rank_after": " on the server.",
+        "words": "Words written",
+        "reactions": "Reactions",
+        "attachments": "Attachments",
+        "streak": "Streak",
+        "streak_value": {
+          "one": "%{days} day",
+          "many": "%{days} days"
+        },
+        "best_friend": "Best friend",
+        "home": "Your hideout",
+        "top_channel": "HQ",
+        "top_emoji": "Fav emoji",
+        "busiest_day": "Busiest day",
+        "starboarded": "Starboarded",
+        "starboarded_value": {
+          "one": "%{posts} post",
+          "many": "%{posts} posts"
+        },
+        "top_starred": "Top starred",
+        "top_starred_value": "%{stars} ⭐",
+        "quotes_sent": "Quotes",
+        "year_label": "Your year",
+        "server_year_label": "The server’s year",
+        "hottest_month": "Hottest month: ",
+        "peak_unit": {
+          "one": "message",
+          "many": "messages"
+        },
+        "day_label": "Your day",
+        "server_day_label": "The day",
+        "average_at": "Average message at ",
+        "peak_sep": " · ",
+        "peak_at": "peak %{time}",
+        "most_reacted": "Your most impactful message",
+        "reactions_label": {
+          "one": "reaction",
+          "many": "reactions"
+        },
+        "attachment_only": "[attachment]",
+        "server_hero_after": {
+          "one": "message this year.",
+          "many": "messages this year."
+        },
+        "server_top_starred": "Board star",
+        "server_most_reacted": "The most impactful message",
+        "created_in": "Created in",
+        "members": "Members",
+        "podium_label": "The podium",
+        "podium_note": "Most active members",
+        "podium_unit": {
+          "one": "message",
+          "many": "messages"
+        },
+        "average_short": "Average ",
+        "peak_short": "peak %{time}",
+        "server_footer": "%{edition}"
+      },
+      "badges": {
+        "starboard_legend": {
+          "title": "Starboard Legend",
+          "description": "Your messages collected so many stars the starboard should pay you rent."
+        },
+        "quotes_spy": {
+          "title": "Server Spy",
+          "description": "Our very own Alice Huang: you posted so many quotes we're starting to wonder if you bugged the server."
+        },
+        "streak_master": {
+          "title": "Streak Master",
+          "description": "A month or more of posting every single day. Touch grass? Never heard of it."
+        },
+        "night_owl": {
+          "title": "Night Owl",
+          "description": "Over 40% of your messages were sent between 10pm and 5am. Sleep is optional."
+        },
+        "early_bird": {
+          "title": "Early Bird",
+          "description": "You were chatting before most people had their coffee."
+        },
+        "novelist": {
+          "title": "The Novelist",
+          "description": "Why use one word when twenty will do? Your messages are proper essays."
+        },
+        "media_maven": {
+          "title": "Media Maven",
+          "description": "A picture is worth a thousand words, and you posted a lot of them."
+        },
+        "emoji_enthusiast": {
+          "title": "Emoji Enthusiast",
+          "description": "Words are overrated. Your emoji game was strong all year."
+        },
+        "social_butterfly": {
+          "title": "Social Butterfly",
+          "description": "You replied to and pinged more people than anyone could keep track of."
+        },
+        "regular": {
+          "title": "The Regular",
+          "description": "You showed up, day in and day out. The server wouldn't be the same without you."
+        }
+      },
+      "weekdays": {
+        "monday": "Monday",
+        "tuesday": "Tuesday",
+        "wednesday": "Wednesday",
+        "thursday": "Thursday",
+        "friday": "Friday",
+        "saturday": "Saturday",
+        "sunday": "Sunday"
+      },
+      "months": {
+        "january": "January",
+        "february": "February",
+        "march": "March",
+        "april": "April",
+        "may": "May",
+        "june": "June",
+        "july": "July",
+        "august": "August",
+        "september": "September",
+        "october": "October",
+        "november": "November",
+        "december": "December"
+      },
+      "crawl_in_progress": "A Wrapped crawl is still running. Wait for it to finish before posting.",
+      "progress_done": "✅ Wrapped %{year} is ready: %{messages} from %{members} across %{channels}. Run `/wrapped post` in the channel where the button should appear.",
+      "embed_footer": "%{start} – %{end} · FriendlyFire",
+      "count": {
+        "messages": {
+          "one": "%{n} message",
+          "many": "%{n} messages"
+        },
+        "members": {
+          "one": "%{n} member",
+          "many": "%{n} members"
+        },
+        "channels": {
+          "one": "%{n} channel",
+          "many": "%{n} channels"
+        }
+      }
     }
   }
 }

@@ -1,0 +1,17 @@
+{
+    "global": {
+        "timezone": "UTC",
+        "excludedChannels": [],
+        "accentColor": "#FFD23F",
+        "roleNameColor": true,
+        "fontPathDisplay": "assets/fonts/Unbounded-Variable.ttf",
+        "fontPathBody": "assets/fonts/SpaceGrotesk-Variable.ttf",
+        "fontPathName": "assets/fonts/Archivo-Variable.ttf"
+    },
+    "guilds": {
+        "123456789": {
+            "timezone": "Europe/Paris",
+            "excludedChannels": ["channel_id_here"]
+        }
+    }
+}
