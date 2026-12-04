@@ -364,14 +364,14 @@
             "excluded_channel": "%{target} est maintenant exclu du Wrapped. Ça prendra effet au prochain `/wrapped crawl`.",
             "included_channel": "%{target} sera de nouveau pris en compte au prochain `/wrapped crawl`.",
             "excluded_message": {
-                "zero": "Le message %{target} est maintenant exclu du Wrapped : les prochaines analyses ne le compteront plus.",
-                "one": "Le message %{target} est maintenant exclu du Wrapped : les prochaines analyses ne le compteront plus, et il a été retiré de la carte où il apparaissait (elle sera refaite au prochain clic).",
-                "many": "Le message %{target} est maintenant exclu du Wrapped : les prochaines analyses ne le compteront plus, et il a été retiré des %{count} cartes où il apparaissait (elles seront refaites au prochain clic)."
+                "zero": "Le message %{target} ne sera plus jamais mis en avant. Il compte toujours dans les stats.",
+                "one": "Le message %{target} ne sera plus jamais mis en avant (il compte toujours dans les stats). Il a été retiré de la carte où il était mis en avant, qui sera refaite au prochain clic ; le prochain `/wrapped crawl` choisira un autre message.",
+                "many": "Le message %{target} ne sera plus jamais mis en avant (il compte toujours dans les stats). Il a été retiré des %{count} cartes où il était mis en avant, qui seront refaites au prochain clic ; le prochain `/wrapped crawl` choisira d'autres messages."
             },
-            "included_message": "Le message %{target} sera de nouveau compté au prochain `/wrapped crawl`.",
+            "included_message": "Le message %{target} pourra de nouveau être mis en avant au prochain `/wrapped crawl`.",
             "exclusion_unchanged": "Rien à changer pour %{target}.",
             "invalid_message": "Ça ne ressemble pas à un lien ou à un ID de message.",
-            "exclusions_list": "**Exclus du Wrapped**\nSalons : %{channels}\nMessages : %{messages}",
+            "exclusions_list": "**Exclus du Wrapped**\nSalons : %{channels}\nMessages jamais mis en avant : %{messages}",
             "exclusions_empty": "Rien n'est exclu du Wrapped.",
             "review_running": "Une relecture est déjà en cours d'envoi.",
             "review_started": "Je génère toutes les cartes : elles arrivent dans vos messages privés.",

@@ -279,24 +279,26 @@ class Wrapped(BaseCog):
         task.cancel()
         await ctx.respond(self.bot.t('wrapped.cancelled', ctx.guild_id))
 
-    @wrappedGroup.command(name="exclude", description="Leave a channel or a message out of the Wrapped")
+    @wrappedGroup.command(name="exclude", description="Leave a channel out of the Wrapped, or never highlight a message")
     @option(name="channel", description="Channel to leave out of the next crawls", required=False,
             input_type=discord.abc.GuildChannel)
-    @option(name="message", description="Link or ID of a message to leave out", required=False, input_type=str)
+    @option(name="message", description="Link or ID of a message never to highlight (it still counts)", required=False,
+            input_type=str)
     async def exclude(self, ctx: discord.ApplicationContext, channel: discord.abc.GuildChannel = None,
                       message: str = None):
         await ctx.defer(ephemeral=True)
         await ctx.respond(await self._set_exclusion(ctx, channel, message, excluded=True))
 
-    @wrappedGroup.command(name="include", description="Bring back a channel or a message left out of the Wrapped")
+    @wrappedGroup.command(name="include", description="Bring back a channel, or let a message be highlighted again")
     @option(name="channel", description="Channel to crawl again", required=False, input_type=discord.abc.GuildChannel)
-    @option(name="message", description="Link or ID of a message to count again", required=False, input_type=str)
+    @option(name="message", description="Link or ID of a message that can be highlighted again", required=False,
+            input_type=str)
     async def include(self, ctx: discord.ApplicationContext, channel: discord.abc.GuildChannel = None,
                       message: str = None):
         await ctx.defer(ephemeral=True)
         await ctx.respond(await self._set_exclusion(ctx, channel, message, excluded=False))
 
-    @wrappedGroup.command(name="exclusions", description="List the channels and messages left out of the Wrapped")
+    @wrappedGroup.command(name="exclusions", description="List the excluded channels and the messages never highlighted")
     async def exclusions(self, ctx: discord.ApplicationContext):
         await ctx.defer(ephemeral=True)
         gid = ctx.guild_id
@@ -308,7 +310,7 @@ class Wrapped(BaseCog):
         await ctx.respond(self.bot.t('wrapped.exclusions_list', gid, channels=', '.join(channels) or '—',
                                      messages=', '.join(messages) or '—'))
 
-    @commands.message_command(name="Exclude from Wrapped", name_localizations={"fr": "Exclure du Wrapped"},
+    @commands.message_command(name="Hide from Wrapped highlights", name_localizations={"fr": "Ne pas mettre en avant"},
                               contexts={discord.InteractionContextType.guild})
     @default_permissions(administrator=True)
     async def exclude_message_command(self, ctx: discord.ApplicationContext, message: discord.Message):
@@ -382,9 +384,9 @@ class Wrapped(BaseCog):
         return False
 
     async def _forget_message(self, gid: int, message_id: str) -> int:
-        """Take an excluded message off the saved Wrapped right away (the next crawl skips it anyway): it stops
-        being anyone's top message, and their personal card can be made again without it. Returns how many
-        members' stats it was on."""
+        """Take an excluded message off the saved highlights right away (the next crawls won't pick it anyway):
+        it stops being anyone's highlighted message, and their personal card can be made again without it.
+        Returns how many members' stats it was highlighted on."""
         pattern = {'$regex': f'/{message_id}$'}
         stats: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_stats')
         runs: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_runs')

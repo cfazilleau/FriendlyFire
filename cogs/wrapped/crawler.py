@@ -202,8 +202,6 @@ class WrappedCrawler:
         author = message.author
         if author.bot or message.webhook_id or message.type not in COUNTED_TYPES:
             return
-        if message.id in self.excluded_messages:  # left out on purpose by an admin: not counted at all
-            return
 
         agg = self.users.setdefault(author.id, UserAggregate())
         local = message.created_at.astimezone(self.tz)
@@ -216,7 +214,9 @@ class WrappedCrawler:
         agg.attachments += len(message.attachments)
         reactions = sum(r.count for r in message.reactions)
         agg.reactions_received += reactions
-        if reactions and (agg.top_message is None or reactions > agg.top_message['count']):
+        # An excluded message still counts everywhere; it just can never be the highlighted message.
+        highlightable = message.id not in self.excluded_messages
+        if reactions and highlightable and (agg.top_message is None or reactions > agg.top_message['count']):
             agg.top_message = self._summary(message, channel, local, reactions)
             if self.top_message is None or reactions > self.top_message['count']:
                 self.top_message = {**agg.top_message, 'author_id': str(author.id)}
