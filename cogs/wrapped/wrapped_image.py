@@ -12,7 +12,7 @@ import emoji
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageStat
 from pilmoji import Pilmoji
 
-from cogs.quotes.quote_image import DISCORD_EMOJI_REGEX, get_text_length
+from cogs.quotes.quote_image import DISCORD_EMOJI_REGEX
 
 # Sized for Discord's desktop image preview (about 550×350) at 3x for high-DPI screens.
 W, H = 1650, 1050
@@ -277,8 +277,24 @@ def _translucent(fill) -> bool:
 
 
 def _is_emoji_only(text: str) -> bool:
-    rest = ''.join(c for c in DISCORD_EMOJI_REGEX.sub('', text) if not emoji.is_emoji(c) and c not in '‍️')
-    return bool(text.strip()) and not rest.strip()
+    # Whole emoji sequences (keycaps like 6️⃣, flags, skin tones, families), not single characters:
+    # the digit of a keycap is not an emoji on its own.
+    rest = emoji.replace_emoji(DISCORD_EMOJI_REGEX.sub('', text), replace='')
+    return bool(text.strip()) and not rest.replace('\u200d', '').replace('\ufe0f', '').strip()
+
+
+def _measure(draw: ImageDraw.ImageDraw, text: str, font) -> float:
+    """Width of the text as pilmoji draws it: each emoji (a whole sequence: keycap, flag, skin tone,
+    family) and each Discord custom emoji is exactly one font size wide; the rest is measured with the
+    font. Multiline text: the widest line."""
+    widest = 0.0
+    for line in text.split('\n'):
+        count = len(DISCORD_EMOJI_REGEX.findall(line))
+        rest = DISCORD_EMOJI_REGEX.sub('', line)
+        count += emoji.emoji_count(rest)
+        rest = emoji.replace_emoji(rest, replace='')
+        widest = max(widest, draw.textlength(rest, font=font) + count * round(font.size))
+    return widest
 
 
 def _ptext(pm: Pilmoji, xy, text: str, font, fill):
@@ -301,7 +317,7 @@ def _ptext(pm: Pilmoji, xy, text: str, font, fill):
 def _width(draw: ImageDraw.ImageDraw, text: str, font, tracking: float = 0) -> float:
     text = _fix(text, font)
     if not tracking:
-        return get_text_length(draw, text, font)
+        return _measure(draw, text, font)
     return sum(font.getlength(c) + tracking for c in text) - tracking
 
 
@@ -696,7 +712,7 @@ def _count_column(draw, msg: TopMessage, fonts: Fonts, st: MessageCardStyle):
     count_label = msg.count_label.upper()
     count_font = _fit(draw, msg.count, fonts, 'display', 900, st.count, st.side_w, 36)
     side_w = min(st.side_w, max(_width(draw, msg.count, count_font), _width(draw, count_label, label_font, 3),
-                                get_text_length(draw, msg.emoji, fonts.get('body', st.emoji, 500)) if msg.emoji else 0))
+                                _measure(draw, msg.emoji, fonts.get('body', st.emoji, 500)) if msg.emoji else 0))
     return side_w, count_font, label_font, count_label
 
 
@@ -744,7 +760,7 @@ def _top_message_card(img: Image.Image, msg: TopMessage, fonts: Fonts, box, line
     with Pilmoji(img, draw=draw) as pm:
         if msg.emoji:
             emoji_font = fonts.get('body', st.emoji, 500)
-            ew = get_text_length(draw, msg.emoji, emoji_font)
+            ew = _measure(draw, msg.emoji, emoji_font)
             _ptext(pm, (cx - ew / 2, label_y + st.count_label + 11), msg.emoji, emoji_font, _rgba(CREAM))
         quote_font = fonts.get('body', st.quote, 500)
         line_h = round(st.quote * 1.3)
