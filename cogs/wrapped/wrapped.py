@@ -209,6 +209,7 @@ class Wrapped(BaseCog):
         self._crawls: dict[int, asyncio.Task] = {}
         self._pending_cards: set[tuple[int, int]] = set()
         self._reviews: set[int] = set()
+        self._emoji_exists: dict[int, bool] = {}  # custom emoji id -> its picture is on Discord's CDN
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -834,7 +835,7 @@ class Wrapped(BaseCog):
                 Stat(t('streak'), t('streak_value', days=num(stats.get('longest_streak', 0)), count=stats.get('longest_streak', 0))),
                 best_friend,
                 Stat(t('home'), self._channel_name(guild, channels[0][0]) if channels else '—'),
-                Stat(t('top_emoji'), self._emoji_text(stats.get('emoji', [])) or '—'),
+                Stat(t('top_emoji'), await self._emoji_text(stats.get('emoji', [])) or '—'),
                 Stat(t('starboarded'), t('starboarded_value', posts=num(star_posts), count=star_posts)),
                 Stat(t('top_starred'), t('top_starred_value', stars=num(top_stars)) if star_posts else '—'),
                 Stat(t('quotes_sent'), num(submitted)),
@@ -893,7 +894,7 @@ class Wrapped(BaseCog):
                 Stat(t('attachments'), num(server['total_attachments'])),
                 Stat(t('busiest_day'), self._date(date.fromisoformat(busiest[0]), gid) if busiest else '—'),
                 Stat(t('top_channel'), self._channel_name(guild, channels[0][0]) if channels else '—'),
-                Stat(t('top_emoji'), self._emoji_text(server.get('top_emoji', [])) or '—'),
+                Stat(t('top_emoji'), await self._emoji_text(server.get('top_emoji', [])) or '—'),
                 Stat(t('starboarded'), t('starboarded_value', posts=num(star_posts), count=star_posts)),
                 Stat(t('server_top_starred'), t('top_starred_value', stars=num(top_stars)) if star_posts else '—'),
                 Stat(t('quotes_sent'), num(submitted)),
@@ -966,7 +967,7 @@ class Wrapped(BaseCog):
             meta=' · '.join(meta),
             count=self._num(message['count'], gid),
             count_label=t('reactions_label', count=message['count']),
-            emoji=self._emoji_text([[e, 0] for e in message.get('emoji', [])]),
+            emoji=await self._emoji_text([[e, 0] for e in message.get('emoji', [])]),
         )
 
     async def _starboard_stats(self, gid: int, start: datetime, end: datetime,
@@ -1099,18 +1100,33 @@ class Wrapped(BaseCog):
                 member = self.bot.get_user(uid)
         return member.display_name if member else self.bot.t('wrapped.unknown_user', guild.id)
 
-    def _emoji_text(self, pairs: list) -> str:
+    async def _emoji_text(self, pairs: list) -> str:
         """Up to 3 emoji, space separated ('' when none can be shown)."""
-        # Custom emoji the bot can't see (deleted, or from servers it isn't in) would render as raw IDs.
         shown = []
         for value, _count in pairs:
             match = CUSTOM_EMOJI_ID.fullmatch(value)
-            if match and self.bot.get_emoji(int(match.group(1))) is None:
+            if match and not await self._custom_emoji_exists(int(match.group(1))):
                 continue
             shown.append(value)
             if len(shown) == 3:
                 break
         return ' '.join(shown)
+
+    async def _custom_emoji_exists(self, emoji_id: int) -> bool:
+        """Whether a custom emoji's picture can be drawn. The renderer fetches it from Discord's CDN, which
+        serves every emoji, from any server; only a deleted one is missing there (and would otherwise be
+        drawn as its raw ID). Checked once per emoji."""
+        if self.bot.get_emoji(emoji_id) is not None:
+            return True
+        if emoji_id not in self._emoji_exists:
+            try:
+                await self.bot.http.get_from_cdn(f'https://cdn.discordapp.com/emojis/{emoji_id}.png')
+                self._emoji_exists[emoji_id] = True
+            except discord.NotFound:
+                self._emoji_exists[emoji_id] = False
+            except Exception:
+                return False  # network trouble: leave it out this time, try again next card
+        return self._emoji_exists[emoji_id]
 
     @staticmethod
     async def _read_asset(asset: discord.Asset | None) -> bytes | None:
