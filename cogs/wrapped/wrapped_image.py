@@ -676,34 +676,59 @@ class MessageCardStyle:
     pad: int = 26
     side_w: int = 170
     head: int = 16
-    quote: int = 27
+    quote: int = 23
     meta: int = 17
     count: int = 72
     count_label: int = 15
     emoji: int = 26
     radius: int = 28
     outline: Color = (*RULE, 89)
+    min_h: int = 176          # the panel never gets shorter than this (room for the count column)
 
 
-SERVER_MESSAGE = MessageCardStyle(pad=24, side_w=150, head=14, quote=23, meta=16, count=60, count_label=14, emoji=22,
-                                  outline=(*RULE, 97))
+SERVER_MESSAGE = MessageCardStyle(pad=24, side_w=150, head=14, quote=20, meta=16, count=60, count_label=14, emoji=22,
+                                  outline=(*RULE, 97), min_h=166)
 
 
-def _top_message_card(img: Image.Image, msg: TopMessage, fonts: Fonts, box, st: MessageCardStyle = MessageCardStyle()):
-    x0, y0, x1, y1 = box
-    _frosted(img, box, st.radius, st.outline)
-    draw = ImageDraw.Draw(img)
-
-    # The count column is only as wide as its content (up to side_w), leaving the rest to the quote.
+def _count_column(draw, msg: TopMessage, fonts: Fonts, st: MessageCardStyle):
+    """The reaction count column: only as wide as its content (up to side_w), leaving the rest to the quote."""
     label_font = fonts.get('body', st.count_label, 700)
     count_label = msg.count_label.upper()
     count_font = _fit(draw, msg.count, fonts, 'display', 900, st.count, st.side_w, 36)
     side_w = min(st.side_w, max(_width(draw, msg.count, count_font), _width(draw, count_label, label_font, 3),
                                 get_text_length(draw, msg.emoji, fonts.get('body', st.emoji, 500)) if msg.emoji else 0))
+    return side_w, count_font, label_font, count_label
+
+
+def _message_layout(draw, msg: TopMessage, fonts: Fonts, width: float, st: MessageCardStyle,
+                    max_h: float) -> tuple[list[str], int]:
+    """The quote's lines and the panel's height: the panel grows with the message, up to max_h (the room
+    the card has left), past which the quote is cut with an ellipsis."""
+    side_w = _count_column(draw, msg, fonts, st)[0]
+    text_w = width - 2 * st.pad - 26 - side_w
+    quote_font = fonts.get('body', st.quote, 500)
+    line_h = round(st.quote * 1.3)
+    fixed = 30 + st.head + 6 + 8 + round(st.meta * 1.3) + 20  # label above, meta line and padding below
+    max_lines = max(1, int((max_h - fixed) // line_h))
+    lines = _wrap(draw, msg.text, quote_font, text_w, max_lines)
+    return lines, max(st.min_h, fixed + len(lines) * line_h)
+
+
+def _top_message_card(img: Image.Image, msg: TopMessage, fonts: Fonts, box, lines: list[str],
+                      st: MessageCardStyle = MessageCardStyle()):
+    """The frosted "most impactful message" panel; `lines` and the box height come from _message_layout."""
+    x0, y0, x1, y1 = box
+    _frosted(img, box, st.radius, st.outline)
+    draw = ImageDraw.Draw(img)
+
+    side_w, count_font, label_font, count_label = _count_column(draw, msg, fonts, st)
     cx = x1 - st.pad - side_w / 2
     cw = _width(draw, msg.count, count_font)
-    _glow_text(img, (cx - cw / 2, y0 + 18), msg.count, count_font, PALE, [(24, (255, 190, 40), 0.85)])
-    label_y = y0 + 18 + round(count_font.size * 1.22)
+    # The count, its label and the emoji, centred vertically in the panel (which grows with the quote).
+    block_h = round(count_font.size * 1.22) + st.count_label + (11 + st.emoji if msg.emoji else 0)
+    count_y = y0 + max(18, (y1 - y0 - block_h) / 2 - 4)
+    _glow_text(img, (cx - cw / 2, count_y), msg.count, count_font, PALE, [(24, (255, 190, 40), 0.85)])
+    label_y = count_y + round(count_font.size * 1.22)
     _tracked(draw, (cx - _width(draw, count_label, label_font, 3) / 2, label_y), count_label,
              label_font, _rgba(CREAM), 3)
 
@@ -723,7 +748,6 @@ def _top_message_card(img: Image.Image, msg: TopMessage, fonts: Fonts, box, st: 
             _ptext(pm, (cx - ew / 2, label_y + st.count_label + 11), msg.emoji, emoji_font, _rgba(CREAM))
         quote_font = fonts.get('body', st.quote, 500)
         line_h = round(st.quote * 1.3)
-        lines = _wrap(draw, msg.text, quote_font, text_w, 2)
         qy = y0 + 30 + st.head + 6
         for i, line in enumerate(lines):
             text = ('“' if i == 0 else '') + line + ('”' if i == len(lines) - 1 else '')
@@ -791,14 +815,17 @@ def render_card(data: CardData) -> bytes:
     # ---- right column: year chart, day chart and the top message, evenly spaced
     rx0, rw = RIGHT_X, RIGHT_W
     year_h, day_h = 31 + 230 + 32, 31 + 150 + 30
-    card_h = 176 if data.top_message else 0
+    card_h, card_lines = 0, []
+    if data.top_message:
+        card_lines, card_h = _message_layout(draw, data.top_message, fonts, rw, MessageCardStyle(),
+                                             main_bottom - main_top - year_h - day_h - 2 * 24)
     spare = (main_bottom - main_top - year_h - day_h - card_h) / (2 if data.top_message else 1)
     year_y = main_top
     day_y = round(year_y + year_h + max(24, spare))
     _year_chart(img, data, rx0, year_y + 31, rw, 230)
     _day_chart(img, data, rx0, day_y + 31, rw, 150)
     if data.top_message:
-        _top_message_card(img, data.top_message, fonts, (rx0, main_bottom - card_h, rx0 + rw, main_bottom))
+        _top_message_card(img, data.top_message, fonts, (rx0, main_bottom - card_h, rx0 + rw, main_bottom), card_lines)
 
     # Text last, so the glows and glass above never cover it.
     draw = ImageDraw.Draw(img)
@@ -1011,27 +1038,29 @@ def render_server_card(data: ServerCardData) -> bytes:
 
     # ---- vertical rhythm: top row, the year across the card, the bottom row
     year_h = 31 + 170 + 32
-    bottom_h = 3 * 49 + 2 * 14
-    card_h = 166
-    bottom_h = max(bottom_h, card_h, 31 + 118 + 26)
+    gap = 48
+    total_w = W - 2 * PAD_X - 2 * gap
+    c1 = total_w * 1 / 3
+    c2 = total_w * 0.86 / 3
+    c3 = total_w - c1 - c2
+    card_h, card_lines = 0, []
+    if data.top_message:
+        card_lines, card_h = _message_layout(draw, data.top_message, fonts, round(c3), SERVER_MESSAGE,
+                                             main_bottom - main_top - top_h - year_h - 2 * 16)
+    bottom_h = max(3 * 49 + 2 * 14, card_h, 31 + 118 + 26)
     spare = max(16, (main_bottom - main_top - top_h - year_h - bottom_h) / 2)
     year_y = round(main_top + top_h + spare)
     bottom_y = main_bottom - bottom_h
     _year_chart(img, data, PAD_X, year_y + 31, W - 2 * PAD_X, 170, SERVER_YEAR)
 
     # ---- bottom row: stats | the day | the top message
-    gap = 48
-    total_w = W - 2 * PAD_X - 2 * gap
-    c1 = total_w * 1 / 3
-    c2 = total_w * 0.86 / 3
-    c3 = total_w - c1 - c2
     day_x = round(PAD_X + c1 + gap)
     msg_x = round(day_x + c2 + gap)
     day_top = main_bottom - (31 + 118 + 26)
     _day_chart(img, data, day_x, day_top + 31, round(c2), 118, gap=4, radius=5, tick_size=14)
     if data.top_message:
         _top_message_card(img, data.top_message, fonts, (msg_x, main_bottom - card_h, msg_x + round(c3), main_bottom),
-                          SERVER_MESSAGE)
+                          card_lines, SERVER_MESSAGE)
 
     # Podium details that glow, before the text pass.
     rank_styles = [(YELLOW, (255, 190, 40)), (ICE, BLUE), (ORANGE, (255, 110, 20))]
