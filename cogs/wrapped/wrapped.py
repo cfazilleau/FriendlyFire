@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import discord
 from discord import option
+from discord.commands import default_permissions
 from discord.ext import commands
 from pymongo.asynchronous.collection import AsyncCollection
 
@@ -47,6 +48,9 @@ STANDOUT = 0.75  # a badge needs the member in the server's top quarter for it
 SPREAD_SLACK = 1  # among the k most active members, a badge is given at most ceil(k / badges) + this
 THREAD_ARCHIVE_MINUTES = 10080  # one week
 CUSTOM_EMOJI_ID = re.compile(r'<a?:\w+:(\d+)>')
+MESSAGE_REF = re.compile(r'(?:channels/\d+/\d+/)?(\d{15,25})/?$')  # a message link or a bare message id
+REVIEW_BATCH_BYTES = 9 * 1024 * 1024  # stay under Discord's 10 MB per message for bots in DMs
+REVIEW_BATCH_FILES = 10
 
 
 def badge_metrics(stats: dict, stars: int, quotes: int) -> dict:
@@ -148,6 +152,7 @@ class Wrapped(BaseCog):
         super().__init__(bot, 'wrapped', {
             'timezone': 'UTC',
             'excludedChannels': [],
+            'excludedMessages': [],
             'accentColor': '#FFD23F',
             'roleNameColor': True,
             'fontPathDisplay': 'assets/fonts/Unbounded-Variable.ttf',
@@ -156,6 +161,7 @@ class Wrapped(BaseCog):
         })
         self._crawls: dict[int, asyncio.Task] = {}
         self._pending_cards: set[tuple[int, int]] = set()
+        self._reviews: set[int] = set()
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -241,6 +247,183 @@ class Wrapped(BaseCog):
         task.cancel()
         await ctx.respond(self.bot.t('wrapped.cancelled', ctx.guild_id))
 
+    @wrappedGroup.command(name="exclude", description="Leave a channel or a message out of the Wrapped")
+    @option(name="channel", description="Channel to leave out of the next crawls", required=False,
+            input_type=discord.abc.GuildChannel)
+    @option(name="message", description="Link or ID of a message to leave out", required=False, input_type=str)
+    async def exclude(self, ctx: discord.ApplicationContext, channel: discord.abc.GuildChannel = None,
+                      message: str = None):
+        await ctx.defer(ephemeral=True)
+        await ctx.respond(await self._set_exclusion(ctx, channel, message, excluded=True))
+
+    @wrappedGroup.command(name="include", description="Bring back a channel or a message left out of the Wrapped")
+    @option(name="channel", description="Channel to crawl again", required=False, input_type=discord.abc.GuildChannel)
+    @option(name="message", description="Link or ID of a message to count again", required=False, input_type=str)
+    async def include(self, ctx: discord.ApplicationContext, channel: discord.abc.GuildChannel = None,
+                      message: str = None):
+        await ctx.defer(ephemeral=True)
+        await ctx.respond(await self._set_exclusion(ctx, channel, message, excluded=False))
+
+    @wrappedGroup.command(name="exclusions", description="List the channels and messages left out of the Wrapped")
+    async def exclusions(self, ctx: discord.ApplicationContext):
+        await ctx.defer(ephemeral=True)
+        gid = ctx.guild_id
+        channels = [f'<#{c}>' for c in self.config.get('excludedChannels', gid) or [] if str(c).isdigit()]
+        messages = [f'`{m}`' for m in self.config.get('excludedMessages', gid) or []]
+        if not channels and not messages:
+            await ctx.respond(self.bot.t('wrapped.exclusions_empty', gid))
+            return
+        await ctx.respond(self.bot.t('wrapped.exclusions_list', gid, channels=', '.join(channels) or '—',
+                                     messages=', '.join(messages) or '—'))
+
+    @commands.message_command(name="Exclude from Wrapped", name_localizations={"fr": "Exclure du Wrapped"},
+                              contexts={discord.InteractionContextType.guild})
+    @default_permissions(administrator=True)
+    async def exclude_message_command(self, ctx: discord.ApplicationContext, message: discord.Message):
+        await ctx.defer(ephemeral=True)
+        await ctx.respond(await self._set_exclusion(ctx, None, str(message.id), excluded=True))
+
+    @wrappedGroup.command(name="review", description="Get every member's Wrapped card and the server card by DM")
+    @option(name="year", description="Year to review (defaults to the latest crawled year)", required=False,
+            input_type=int)
+    async def review(self, ctx: discord.ApplicationContext, year: int = None):
+        await ctx.defer(ephemeral=True)
+        gid = ctx.guild_id
+        self.log(f"Wrapped review requested by {ctx.author.name}. year={year}", ctx.guild)
+        if gid in self._reviews:
+            await ctx.respond(self.bot.t('wrapped.review_running', gid))
+            return
+        runs: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_runs')
+        if year is not None:
+            run = await runs.find_one({'year': year})
+        else:
+            run = await runs.find_one({}, sort=[('year', -1)])
+        if not run:
+            await ctx.respond(self.bot.t('wrapped.no_data', gid))
+            return
+        self._reviews.add(gid)
+        await ctx.respond(self.bot.t('wrapped.review_started', gid))
+        task = asyncio.create_task(self._send_review(ctx, run))
+        task.add_done_callback(lambda _t, g=gid: self._reviews.discard(g))
+
+    async def _set_exclusion(self, ctx: discord.ApplicationContext, channel, message: str | None,
+                             excluded: bool) -> str:
+        """Add or remove a channel and/or a message in the guild's exclusions; returns the reply."""
+        gid = ctx.guild_id
+        if channel is None and not message:
+            return self.bot.t('wrapped.exclude_need_target', gid)
+        replies = []
+        if channel is not None:
+            ids = [str(c) for c in self.config.get('excludedChannels', gid) or []]
+            changed = self._toggle(ids, str(channel.id), excluded)
+            self.config.set('excludedChannels', ids, guild_id=gid)
+            key = ('excluded_channel' if excluded else 'included_channel') if changed else 'exclusion_unchanged'
+            replies.append(self.bot.t(f'wrapped.{key}', gid, target=channel.mention))
+        if message:
+            match = MESSAGE_REF.search(message.strip())
+            if not match:
+                replies.append(self.bot.t('wrapped.invalid_message', gid))
+            else:
+                mid = match.group(1)
+                ids = [str(m) for m in self.config.get('excludedMessages', gid) or []]
+                changed = self._toggle(ids, mid, excluded)
+                self.config.set('excludedMessages', ids, guild_id=gid)
+                if changed and excluded:
+                    forgotten = await self._forget_message(gid, mid)
+                    replies.append(self.bot.t('wrapped.excluded_message', gid, target=f'`{mid}`', count=forgotten))
+                else:
+                    key = 'included_message' if changed else 'exclusion_unchanged'
+                    replies.append(self.bot.t(f'wrapped.{key}', gid, target=f'`{mid}`'))
+        self.log(f"Wrapped exclusions changed by {ctx.author.name}: channel={getattr(channel, 'id', None)} "
+                 f"message={message} excluded={excluded}", ctx.guild)
+        return '\n'.join(replies)
+
+    @staticmethod
+    def _toggle(ids: list[str], value: str, present: bool) -> bool:
+        """Make `value` present in (or absent from) `ids`; True if that changed anything."""
+        if present and value not in ids:
+            ids.append(value)
+            return True
+        if not present and value in ids:
+            ids.remove(value)
+            return True
+        return False
+
+    async def _forget_message(self, gid: int, message_id: str) -> int:
+        """Take an excluded message off the saved Wrapped right away (the next crawl skips it anyway): it stops
+        being anyone's top message, and their personal card can be made again without it. Returns how many
+        members' stats it was on."""
+        pattern = {'$regex': f'/{message_id}$'}
+        stats: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_stats')
+        runs: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_runs')
+        result = await stats.update_many({'top_message.url': pattern},
+                                         {'$set': {'top_message': None}, '$unset': {'cards': ''}})
+        await runs.update_many({'server.top_message.url': pattern}, {'$set': {'server.top_message': None}})
+        return result.modified_count
+
+    async def _send_review(self, ctx: discord.ApplicationContext, run: dict):
+        """DM the admin the server card and every member's card (most active first), for review. Nothing is
+        posted on the server and no card is marked as sent."""
+        guild, user, gid = ctx.guild, ctx.author, ctx.guild_id
+        say = lambda key, **kw: self.bot.t(f'wrapped.{key}', gid, **kw)
+        stats_col: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_stats')
+        members = [doc async for doc in stats_col.find({'year': run['year']})]
+        members.sort(key=lambda d: -d.get('messages', 0))
+        try:
+            status = await user.send(say('review_intro', year=run['year'], count=len(members)))
+            server_png = await self._render_server_card(guild, run)
+            await user.send(say('review_server'), file=discord.File(io.BytesIO(server_png), filename='wrapped-server.png'))
+
+            batch, lines, size, sent, skipped = [], [], 0, 0, 0
+            for rank, stats in enumerate(members, start=1):
+                person = await self._find_person(guild, int(stats['user_id']))
+                if person is None:
+                    skipped += 1
+                    continue
+                png = await self._render_user_card(guild, person, stats, run)
+                if batch and (len(batch) >= REVIEW_BATCH_FILES or size + len(png) > REVIEW_BATCH_BYTES):
+                    await user.send('\n'.join(lines), files=batch)
+                    batch, lines, size = [], [], 0
+                name = re.sub(r'[^\w.-]+', '_', person.name).strip('_') or stats['user_id']
+                batch.append(discord.File(io.BytesIO(png), filename=f'{rank:03d}-{name}.png'))
+                badge = stats.get('badge')
+                badge_title = self.bot.t(f'wrapped.badges.{badge}.title', gid) if badge else '—'
+                lines.append(f"#{rank} {person.display_name} · {self._num(stats.get('messages', 0), gid)} · {badge_title}")
+                size += len(png)
+                sent += 1
+                if sent % 10 == 0:
+                    await status.edit(content=say('review_progress', year=run['year'], done=sent, count=len(members)))
+            if batch:
+                await user.send('\n'.join(lines), files=batch)
+            await status.edit(content=say('review_done', year=run['year'], count=sent, skipped=skipped))
+            self.log(f"Wrapped review sent to {user.name}: {sent} cards, {skipped} skipped", guild)
+        except discord.Forbidden:
+            self.log(f"Wrapped review: cannot DM {user.name}", guild)
+            try:
+                await ctx.followup.send(say('review_dm_closed'), ephemeral=True)
+            except discord.HTTPException:
+                pass
+        except Exception as e:
+            self.log(f"Wrapped review failed: {e!r}\n{traceback.format_exc()}", guild)
+            try:
+                await user.send(say('review_failed', error=str(e)[:200]))
+            except discord.HTTPException:
+                pass
+
+    async def _find_person(self, guild: discord.Guild, uid: int):
+        """The member, or the user if they left the server, or None if Discord doesn't know them anymore."""
+        member = guild.get_member(uid)
+        if member is not None:
+            return member
+        try:
+            return await guild.fetch_member(uid)
+        except discord.HTTPException:
+            pass
+        try:
+            return await self.bot.fetch_user(uid)
+        except discord.HTTPException:
+            return None
+
     async def _check_post_channel(self, ctx: discord.ApplicationContext) -> bool:
         if not isinstance(ctx.channel, discord.TextChannel):
             await ctx.respond(self.bot.t('wrapped.wrong_channel', ctx.guild_id))
@@ -266,7 +449,9 @@ class Wrapped(BaseCog):
                 pass
 
         excluded = {int(c) for c in self.config.get('excludedChannels', gid) or [] if str(c).isdigit()}
-        crawler = WrappedCrawler(guild, start, end, self._tz(gid), excluded, on_progress, lambda m: self.log(m, guild))
+        excluded_messages = {int(m) for m in self.config.get('excludedMessages', gid) or [] if str(m).isdigit()}
+        crawler = WrappedCrawler(guild, start, end, self._tz(gid), excluded, on_progress, lambda m: self.log(m, guild),
+                                 excluded_messages)
         try:
             began = datetime.now(timezone.utc)
             result = await crawler.run()
@@ -561,8 +746,15 @@ class Wrapped(BaseCog):
         gid = guild.id
         t = lambda key, **kw: self.bot.t(f'wrapped.card.{key}', gid, **kw)
         excerpt = message.get('excerpt') or ''
-        text = await _resolve_discord_mentions(excerpt, guild) if excerpt else t('attachment_only')
+        if excerpt:
+            text = await _resolve_discord_mentions(excerpt, guild)
+        elif message.get('attachments'):
+            text = t('attachment_only')
+        else:
+            text = t('forwarded_only') if message.get('forwarded') else t('attachment_only')
         meta = [self._channel_name(guild, message['channel_id']), self._date(date.fromisoformat(message['date']), gid)]
+        if message.get('forwarded'):
+            meta.insert(0, t('forwarded'))
         if with_author and message.get('author_id'):
             meta.insert(0, await self._display_name(guild, message['author_id']))
         return TopMessage(

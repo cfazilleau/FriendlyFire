@@ -106,16 +106,27 @@ class CrawlResult:
         }
 
 
+# Message flag set on forwarded messages: their content sits in a "snapshot" of the original, which
+# py-cord 2.6 does not read (the message itself has no content or attachments).
+HAS_SNAPSHOT = 1 << 14
+
+
+def _excerpt(content: str | None) -> str:
+    return ' '.join((content or '').split())[:EXCERPT_CHARS]
+
+
 class WrappedCrawler:
     """Reads every readable channel's history over a period and aggregates per-user stats."""
 
     def __init__(self, guild: discord.Guild, start: datetime, end: datetime, tz: tzinfo,
-                 excluded: set[int], progress: ProgressCallback, log: Callable[[str], None]):
+                 excluded: set[int], progress: ProgressCallback, log: Callable[[str], None],
+                 excluded_messages: set[int] = frozenset()):
         self.guild = guild
         self.start = start
         self.end = end
         self.tz = tz
         self.excluded = excluded
+        self.excluded_messages = excluded_messages
         self.progress = progress
         self.log = log
         self.users: dict[int, UserAggregate] = {}
@@ -175,6 +186,7 @@ class WrappedCrawler:
             except (discord.Forbidden, discord.HTTPException) as e:
                 self.log(f"Wrapped crawl: skipped #{channel.name} ({e})")
         await self._report(len(channels), len(channels), '', force=True)
+        await self._resolve_forwards()
         return CrawlResult(self.users, self.channel_totals, self.day_totals, self.emoji_totals, len(channels),
                            self.top_message)
 
@@ -189,6 +201,8 @@ class WrappedCrawler:
         self.scanned += 1
         author = message.author
         if author.bot or message.webhook_id or message.type not in COUNTED_TYPES:
+            return
+        if message.id in self.excluded_messages:  # left out on purpose by an admin: not counted at all
             return
 
         agg = self.users.setdefault(author.id, UserAggregate())
@@ -230,12 +244,39 @@ class WrappedCrawler:
     def _summary(self, message: discord.Message, channel, local: datetime, reactions: int) -> dict:
         """What a card needs to show a message: a short excerpt, where and when, and its reactions."""
         top = sorted(message.reactions, key=lambda r: r.count, reverse=True)[:3]
-        return {
+        summary = {
             'count': reactions,
-            'excerpt': ' '.join((message.content or '').split())[:EXCERPT_CHARS],
+            'excerpt': _excerpt(message.content),
             'attachments': len(message.attachments),
             'channel_id': str(self._root_id(channel)),
             'date': local.date().isoformat(),
             'url': getattr(message, 'jump_url', None),
             'emoji': [str(r.emoji) for r in top],
         }
+        if message.flags.value & HAS_SNAPSHOT:
+            # Forwarded: the text is in the snapshot, read once the crawl knows which messages it needs.
+            summary['forwarded'] = True
+            summary['_source'] = (channel.id, message.id)
+        return summary
+
+    async def _resolve_forwards(self):
+        """Fill in the text of forwarded top messages from Discord's raw message (one request each, only
+        for the few messages that ended up on a card)."""
+        summaries = [agg.top_message for agg in self.users.values() if agg.top_message] + [self.top_message]
+        fetched: dict[int, dict | None] = {}
+        for summary in summaries:
+            if not summary or '_source' not in summary:
+                continue
+            channel_id, message_id = summary.pop('_source')
+            if message_id not in fetched:
+                try:
+                    raw = await self.guild._state.http.get_message(channel_id, message_id)
+                    snapshots = raw.get('message_snapshots') or []
+                    fetched[message_id] = snapshots[0].get('message') if snapshots else None
+                except discord.HTTPException as e:
+                    self.log(f"Wrapped crawl: could not read forwarded message {message_id} ({e})")
+                    fetched[message_id] = None
+            original = fetched[message_id]
+            if original:
+                summary['excerpt'] = _excerpt(original.get('content'))
+                summary['attachments'] = len(original.get('attachments') or [])

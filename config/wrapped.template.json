@@ -2,6 +2,7 @@
     "global": {
         "timezone": "UTC",
         "excludedChannels": [],
+        "excludedMessages": [],
         "accentColor": "#FFD23F",
         "roleNameColor": true,
         "fontPathDisplay": "assets/fonts/Unbounded-Variable.ttf",
@@ -11,7 +12,8 @@
     "guilds": {
         "123456789": {
             "timezone": "Europe/Paris",
-            "excludedChannels": ["channel_id_here"]
+            "excludedChannels": ["channel_id_here"],
+            "excludedMessages": ["message_id_here"]
         }
     }
 }
