@@ -3,6 +3,7 @@
         "timezone": "UTC",
         "excludedChannels": [],
         "accentColor": "#FFD23F",
+        "roleNameColor": true,
         "fontPathDisplay": "assets/fonts/Unbounded-Variable.ttf",
         "fontPathBody": "assets/fonts/SpaceGrotesk-Variable.ttf",
         "fontPathName": "assets/fonts/Archivo-Variable.ttf"

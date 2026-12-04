@@ -181,19 +181,23 @@
             "not_running": "Aucune analyse Wrapped n'est en cours.",
             "cancelled": "Annulation de l'analyse Wrapped…",
             "wrong_channel": "Lancez cette commande dans un salon textuel classique : le message Wrapped a besoin d'un fil.",
-            "missing_permissions": "J'ai besoin d'envoyer des messages, d'intégrer des liens, de joindre des fichiers, de créer des fils publics et d'envoyer des messages dans les fils dans %{channel}.",
+            "missing_permissions": "J'ai besoin des permissions pour envoyer des messages, intégrer des liens, joindre des fichiers, créer des fils publics et envoyer des messages dans les fils dans %{channel}.",
             "invalid_year": "L'année %{year} n'a pas encore commencé !",
             "no_data": "Pas encore de données Wrapped. Lancez d'abord `/wrapped crawl`.",
             "posted": "Wrapped publié : %{url}",
-            "progress_starting": "🎁 Préparation du Wrapped %{year} : liste des salons…",
-            "progress": "🎁 Préparation du Wrapped %{year} : salon %{done}/%{total} (%{channel}), %{messages} messages lus pour l'instant…",
-            "progress_empty": "🎁 Wrapped %{year} : aucun message trouvé sur cette période.",
-            "progress_cancelled": "🎁 Analyse Wrapped annulée.",
-            "progress_failed": "🎁 L'analyse Wrapped a échoué : %{error}",
-            "embed_title": "🎁 Wrapped du serveur %{year}",
-            "embed_description": "L'année touche à sa fin ! Ce serveur a vu passer **%{messages}** messages de **%{members}** membres dans **%{channels}** salons.\n\nCliquez sur le bouton ci-dessous pour obtenir votre récap perso. Il sera publié dans le fil.",
+            "progress_starting": "Préparation du Wrapped %{year} : liste des salons…",
+            "progress": {
+                "zero": "Préparation du Wrapped %{year} : salon %{done}/%{total} (%{channel}), %{messages} message lu pour l'instant…",
+                "one": "Préparation du Wrapped %{year} : salon %{done}/%{total} (%{channel}), %{messages} message lu pour l'instant…",
+                "many": "Préparation du Wrapped %{year} : salon %{done}/%{total} (%{channel}), %{messages} messages lus pour l'instant…"
+            },
+            "progress_empty": "Wrapped %{year} : aucun message trouvé sur cette période.",
+            "progress_cancelled": "Analyse Wrapped annulée.",
+            "progress_failed": "L'analyse Wrapped a échoué : %{error}",
+            "embed_title": "%{server_name} Wrapped %{year}",
+            "embed_description": "L'année touche à sa fin ! C'est l'heure de se remémorer les bons moments de cette année %{year}.\n\nCliquez sur le bouton pour obtenir votre Wrapped.",
             "thread_name": "Wrapped %{year}",
-            "card_content": "%{user}, voici ton année %{year} sur le serveur 🎁",
+            "card_content": "%{user}, voici ton année %{year} sur le serveur.",
             "run_not_found": "Ce Wrapped n'est plus disponible.",
             "no_stats": "Vous n'avez envoyé aucun message en %{year}, il n'y a rien à récapituler. 🙈",
             "already_has_card": "Vous avez déjà votre Wrapped : %{url}",
@@ -203,56 +207,88 @@
             "card": {
                 "edition": "Wrapped ’%{yy}",
                 "name": "%{name},",
-                "subtitle": "tu as brûlé",
-                "server_subtitle": "ensemble, vous avez brûlé",
-                "rank_before": "messages. Tu es ",
+                "subtitle": "tu as envoyé",
+                "server_subtitle": "ensemble, vous avez envoyé",
+                "rank_before": {
+                    "one": "message. Tu es ",
+                    "many": "messages. Tu es "
+                },
                 "rank_pill": "#%{rank} sur %{total}",
                 "rank_after": " du serveur.",
-                "server_rank_before": "messages de ",
-                "server_rank_pill": "%{members} membres",
-                "server_rank_after": " dans %{channels} salons.",
-                "words": "Mots",
+                "words": "Mots écrits",
                 "reactions": "Réactions",
                 "attachments": "Pièces jointes",
                 "streak": "Série",
-                "streak_value": "%{days} jours",
+                "streak_value": {
+                    "one": "%{days} jour",
+                    "many": "%{days} jours"
+                },
                 "best_friend": "Meilleur pote",
-                "home": "QG",
-                "top_channel": "Salon star",
-                "top_emoji": "Emojis favoris",
+                "home": "Ta planque",
+                "top_channel": "Le QG",
+                "top_emoji": "Emojis prefs",
                 "busiest_day": "Jour record",
                 "starboarded": "Starboard",
-                "starboarded_value": "%{posts} posts",
+                "starboarded_value": {
+                    "zero": "%{posts} post",
+                    "one": "%{posts} post",
+                    "many": "%{posts} posts"
+                },
                 "top_starred": "Record",
                 "top_starred_value": "%{stars} ⭐",
-                "quotes_sent": "Citations",
+                "quotes_sent": "Quotes",
                 "year_label": "Ton année",
                 "server_year_label": "L’année du serveur",
                 "hottest_month": "Mois le plus chaud : ",
-                "peak_unit": "msgs",
+                "peak_unit": {
+                    "one": "message",
+                    "many": "messages"
+                },
                 "day_label": "Ta journée",
-                "server_day_label": "La journée du serveur",
+                "server_day_label": "La journée",
                 "average_at": "Message moyen à ",
                 "peak_sep": " · ",
                 "peak_at": "pic à %{time}",
-                "most_reacted": "Message le plus réactionné",
-                "reactions_label": "réactions",
+                "most_reacted": "Ton message le plus impactant",
+                "reactions_label": {
+                    "one": "réaction",
+                    "many": "réactions"
+                },
                 "attachment_only": "[pièce jointe]",
-                "mvp_title": "MVP : %{name}",
-                "mvp_text": "Le membre le plus actif de l’année, avec %{messages} messages."
+                "server_hero_after": {
+                    "one": "message sur l'année.",
+                    "many": "messages sur l'année."
+                },
+                "server_top_starred": "Star du board",
+                "server_most_reacted": "Le message le plus impactant",
+                "created_in": "Créé en",
+                "members": "Membres",
+                "podium_label": "Le podium",
+                "podium_note": "Les membres les plus actifs",
+                "podium_unit": {
+                    "one": "message",
+                    "many": "messages"
+                },
+                "average_short": "Moyenne ",
+                "peak_short": "pic %{time}",
+                "server_footer": "%{edition}"
             },
             "badges": {
                 "starboard_legend": {
                     "title": "Légende du Starboard",
                     "description": "Tes messages ont récolté tellement d'étoiles que le starboard devrait te payer un loyer."
                 },
+                "quotes_spy": {
+                    "title": "Espion du serveur",
+                    "description": "Notre Alice Huang à nous : tu as tellement posté de quotes qu'on se demande si tu n'as pas mis le serveur sur écoute."
+                },
                 "streak_master": {
-                    "title": "Maître des séries",
+                    "title": "Streak Freak",
                     "description": "Un mois ou plus à poster tous les jours sans exception. Sortir dehors ? Connais pas."
                 },
                 "night_owl": {
                     "title": "Oiseau de nuit",
-                    "description": "Plus de 40 % de tes messages ont été envoyés entre 22 h et 5 h. Le sommeil, c'est optionnel."
+                    "description": "Plus de 40 % de tes messages ont été envoyés entre 22 h et 5 h. Le sommeil, c'est optionnel."
                 },
                 "early_bird": {
                     "title": "Lève-tôt",
@@ -260,7 +296,7 @@
                 },
                 "novelist": {
                     "title": "Le Romancier",
-                    "description": "Pourquoi un mot quand vingt suffisent ? Tes messages sont de vraies dissertations."
+                    "description": "Pourquoi un mot quand vingt suffisent ? Tes messages sont des dissertations."
                 },
                 "media_maven": {
                     "title": "Pro des médias",
@@ -303,8 +339,25 @@
                 "december": "décembre"
             },
             "crawl_in_progress": "Une analyse Wrapped est encore en cours. Attendez qu'elle se termine avant de publier.",
-            "progress_done": "✅ Le Wrapped %{year} est prêt : %{messages} messages de %{members} membres dans %{channels} salons. Lancez `/wrapped post` dans le salon où le bouton doit apparaître.",
-            "embed_footer": "Du %{start} au %{end} · FriendlyFire"
+            "progress_done": "✅ Le Wrapped %{year} est prêt : %{messages} de %{members} dans %{channels}. Lancez `/wrapped post` dans le salon où le bouton doit apparaître.",
+            "embed_footer": "Du %{start} au %{end} · FriendlyFire",
+            "count": {
+                "messages": {
+                    "zero": "%{n} message",
+                    "one": "%{n} message",
+                    "many": "%{n} messages"
+                },
+                "members": {
+                    "zero": "%{n} membre",
+                    "one": "%{n} membre",
+                    "many": "%{n} membres"
+                },
+                "channels": {
+                    "zero": "%{n} salon",
+                    "one": "%{n} salon",
+                    "many": "%{n} salons"
+                }
+            }
         }
     }
 }

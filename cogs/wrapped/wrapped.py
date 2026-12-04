@@ -1,8 +1,10 @@
 import asyncio
+import colorsys
 import io
 import math
 import re
 import traceback
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -16,7 +18,8 @@ from src import FriendlyFire, BaseCog
 from .crawler import WrappedCrawler
 from .views import WrappedView
 from cogs.quotes.quotes import _resolve_discord_mentions
-from .wrapped_image import CREAM, SKY, YELLOW, CardData, Fonts, Stat, TopMessage, render_card
+from .wrapped_image import (CREAM, SKY, YELLOW, CardData, Fonts, PodiumEntry, ServerCardData, Stat, TopMessage,
+                            render_card, render_server_card)
 
 WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
 MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july',
@@ -24,32 +27,88 @@ MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july',
 NIGHT_HOURS = (22, 23, 0, 1, 2, 3, 4)
 MORNING_HOURS = (5, 6, 7, 8)
 MIN_MESSAGES_FOR_BADGE = 20
+# Badges are relative: each member gets the one where they stand out most from the rest of the
+# server. (badge, metric, floor): a member can only get a badge with a metric at or above its floor,
+# which keeps each badge's text true ("over 40 % at night", "a month or more") and stops a tiny value
+# from winning on a quiet server. Earlier rules win ties.
+BADGE_RULES = [
+    ('starboard_legend', 'stars', 5),       # stars received on starboarded messages
+    ('quotes_spy', 'quotes', 3),            # quotes submitted
+    ('streak_master', 'streak', 30),        # longest run of consecutive active days
+    ('night_owl', 'night', 0.4),            # share of messages sent 22:00-04:59
+    ('early_bird', 'morning', 0.1),         # share of messages sent 05:00-08:59
+    ('novelist', 'words', 12),              # words per message
+    ('media_maven', 'media', 0.1),          # attachments per message
+    ('emoji_enthusiast', 'emoji', 0.25),    # emoji per message
+    ('social_butterfly', 'partners', 8),    # different people replied to or mentioned
+]
+RATIO_METRICS = ('night', 'morning', 'words', 'media', 'emoji')  # only for members with enough messages
+STANDOUT = 0.75  # a badge needs the member in the server's top quarter for it
+SPREAD_SLACK = 1  # among the k most active members, a badge is given at most ceil(k / badges) + this
 THREAD_ARCHIVE_MINUTES = 10080  # one week
 CUSTOM_EMOJI_ID = re.compile(r'<a?:\w+:(\d+)>')
 
 
-def pick_badge(stats: dict, stars: int) -> str:
-    """Return the badge key for a user's stats (first matching rule wins)."""
-    if stars >= 20:
-        return 'starboard_legend'
-    if stats.get('longest_streak', 0) >= 30:
-        return 'streak_master'
+def badge_metrics(stats: dict, stars: int, quotes: int) -> dict:
+    """The values the badges compare. Ratios are left out below MIN_MESSAGES_FOR_BADGE messages, where
+    a couple of messages would swing them."""
     messages = stats.get('messages', 0)
+    metrics = {'messages': messages, 'stars': stars, 'quotes': quotes, 'streak': stats.get('longest_streak', 0),
+               'partners': stats.get('partners', 0)}
     if messages >= MIN_MESSAGES_FOR_BADGE:
-        hours = stats.get('hours', [0] * 24)
-        if sum(hours[h] for h in NIGHT_HOURS) / messages >= 0.4:
-            return 'night_owl'
-        if sum(hours[h] for h in MORNING_HOURS) / messages >= 0.3:
-            return 'early_bird'
-        if stats.get('words', 0) / messages >= 20:
-            return 'novelist'
-        if stats.get('attachments', 0) / messages >= 0.25:
-            return 'media_maven'
-        if stats.get('emoji_total', 0) / messages >= 0.5:
-            return 'emoji_enthusiast'
-        if stats.get('partners', 0) >= 15:
-            return 'social_butterfly'
-    return 'regular'
+        hours = stats.get('hours') or [0] * 24
+        metrics.update(
+            night=sum(hours[h] for h in NIGHT_HOURS) / messages,
+            morning=sum(hours[h] for h in MORNING_HOURS) / messages,
+            words=stats.get('words', 0) / messages,
+            media=stats.get('attachments', 0) / messages,
+            emoji=stats.get('emoji_total', 0) / messages,
+        )
+    return metrics
+
+
+def assign_badges(population: dict[str, dict]) -> dict[str, str]:
+    """Every member's badge (user id -> badge), from their badge_metrics.
+
+    A badge's score is the member's percentile on its metric among the other members who have it
+    (0 = the lowest, 1 = the highest, ties count half; alone on a metric = 1). A member qualifies for a
+    badge with a score of at least STANDOUT and a value at or above the badge's floor.
+
+    Badges are then handed out most active member first (by messages), each member taking their
+    best-scoring badge that isn't already too common among the members before them: among the k most
+    active, a badge is given at most ceil(k / B) + SPREAD_SLACK times, B being how many badges anyone
+    qualifies for. Without this, the badges that grow with activity (people talked to, streak, stars,
+    quotes) would all go to the biggest posters. Earlier rules win ties; no badge left: 'regular'."""
+    ranked = {metric: sorted(m[metric] for m in population.values() if m.get(metric) is not None)
+              for _, metric, _ in BADGE_RULES}
+
+    def score(metric, value):
+        values = ranked[metric]
+        below = bisect_left(values, value)
+        equal = bisect_right(values, value) - below - 1  # minus the member themself
+        others = len(values) - 1
+        return (below + 0.5 * equal) / others if others else 1.0
+
+    candidates = {}
+    for uid, mine in population.items():
+        options = []
+        for order, (badge, metric, floor) in enumerate(BADGE_RULES):
+            value = mine.get(metric)
+            if value is not None and value >= floor:
+                s = score(metric, value)
+                if s >= STANDOUT:
+                    options.append((s, -order, badge))
+        candidates[uid] = sorted(options, reverse=True)  # best score first, earlier rule on ties
+
+    kinds = max(1, len({badge for options in candidates.values() for _, _, badge in options}))
+    given, badges = Counter(), {}
+    by_activity = sorted(population, key=lambda uid: (-population[uid].get('messages', 0), uid))
+    for k, uid in enumerate(by_activity, start=1):
+        cap = math.ceil(k / kinds) + SPREAD_SLACK
+        badges[uid] = next((badge for _, _, badge in candidates[uid] if given[badge] < cap), 'regular')
+        if badges[uid] != 'regular':
+            given[badges[uid]] += 1
+    return badges
 
 
 def _argmax(values: list[int]) -> int:
@@ -63,6 +122,15 @@ def average_hour(hours: list[int]) -> float | None:
     if not sum(hours) or math.hypot(x, y) < 1e-6 * sum(hours):
         return None
     return (math.atan2(y, x) % (2 * math.pi)) / (2 * math.pi) * 24
+
+
+def readable_name_color(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
+    """A role colour as Discord shows it, lifted just enough to stay readable on the card's dark
+    background (a navy role would otherwise vanish). Hue and saturation are kept."""
+    h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in rgb))
+    if l >= 0.6:
+        return rgb
+    return tuple(round(v * 255) for v in colorsys.hls_to_rgb(h, 0.6, s))
 
 
 def _clock(hour: float) -> str:
@@ -81,6 +149,7 @@ class Wrapped(BaseCog):
             'timezone': 'UTC',
             'excludedChannels': [],
             'accentColor': '#FFD23F',
+            'roleNameColor': True,
             'fontPathDisplay': 'assets/fonts/Unbounded-Variable.ttf',
             'fontPathBody': 'assets/fonts/SpaceGrotesk-Variable.ttf',
             'fontPathName': 'assets/fonts/Archivo-Variable.ttf',
@@ -190,7 +259,7 @@ class Wrapped(BaseCog):
 
         async def on_progress(done: int, total: int, name: str, scanned: int):
             text = self.bot.t('wrapped.progress', gid, year=year, done=done, total=total,
-                              channel=name or '…', messages=self._num(scanned, gid))
+                              channel=name or '…', messages=self._num(scanned, gid), count=scanned)
             try:
                 await progress.edit(content=text)
             except discord.HTTPException:
@@ -203,6 +272,7 @@ class Wrapped(BaseCog):
             result = await crawler.run()
             docs = result.user_documents(year)
             server = result.server_summary()
+            server['badges'] = await self._assign_badges(gid, docs, start, end)
             self.log(f"Wrapped crawl done in {datetime.now(timezone.utc) - began}: "
                      f"{crawler.scanned} messages scanned, {len(docs)} members", guild)
             # Shielded so a late /wrapped cancel can't leave the stats half-replaced.
@@ -212,9 +282,7 @@ class Wrapped(BaseCog):
                 await progress.edit(content=self.bot.t('wrapped.progress_empty', gid, year=year))
                 return
             await progress.edit(content=self.bot.t('wrapped.progress_done', gid, year=year,
-                                                   messages=self._num(server['total_messages'], gid),
-                                                   members=self._num(server['active_members'], gid),
-                                                   channels=self._num(server['channel_count'], gid)))
+                                                   **self._server_counts(server, gid)))
         except asyncio.CancelledError:
             self.log("Wrapped crawl cancelled", guild)
             try:
@@ -252,11 +320,8 @@ class Wrapped(BaseCog):
         start, end = self._period(run, self._tz(gid))
 
         embed = discord.Embed(
-            title=self.bot.t('wrapped.embed_title', gid, year=year),
-            description=self.bot.t('wrapped.embed_description', gid,
-                                   messages=self._num(server['total_messages'], gid),
-                                   members=self._num(server['active_members'], gid),
-                                   channels=self._num(server['channel_count'], gid)),
+            title=self.bot.t('wrapped.embed_title', gid, server_name=guild.name, year=year),
+            description=self.bot.t('wrapped.embed_description', gid, year=year),
             color=discord.Color.from_rgb(*self._accent(gid)),
         )
         embed.set_footer(text=self._period_text(start, end, gid))
@@ -353,7 +418,10 @@ class Wrapped(BaseCog):
         total = await stats_col.count_documents({'year': year})
         star_posts, stars, top_stars = await self._starboard_stats(gid, start, end, member.id)
         submitted = await self._quotes_submitted(gid, start, end, member.id)
-        badge = pick_badge(stats, stars)
+        badge = stats.get('badge')
+        if not badge:  # crawled before badges were picked at crawl time
+            population = await self._badge_population(gid, run['year'], start, end)
+            badge = assign_badges(population).get(str(member.id), 'regular')
 
         partners = Counter()
         for uid, n in [*stats.get('replies_to', []), *stats.get('mentions', [])]:
@@ -363,20 +431,23 @@ class Wrapped(BaseCog):
 
         data = CardData(
             **self._card_common(guild, run, stats['months'], stats['hours']),
+            footer=(guild.name, self._edition(run, gid)),
+            watermark=(guild.name.upper(), self._edition(run, gid).upper()),
+            name_color=self._name_color(member, gid),
             avatar=await self._read_asset(member.display_avatar),
-            initial=member.display_name[:1],
+            initial=member.display_name,
             name=t('name', name=member.display_name),
             subtitle=t('subtitle'),
             hero=num(stats['messages']),
-            rank=[(t('rank_before'), False), (t('rank_pill', rank=rank, total=total), True), (t('rank_after'), False)],
+            rank=[(t('rank_before', count=stats['messages']), False), (t('rank_pill', rank=rank, total=total), True), (t('rank_after'), False)],
             stats=[
                 Stat(t('words'), num(stats['words'])),
                 Stat(t('reactions'), num(stats['reactions_received'])),
-                Stat(t('streak'), t('streak_value', days=stats.get('longest_streak', 0))),
+                Stat(t('streak'), t('streak_value', days=num(stats.get('longest_streak', 0)), count=stats.get('longest_streak', 0))),
                 Stat(t('best_friend'), best_friend),
                 Stat(t('home'), self._channel_name(guild, channels[0][0]) if channels else '—'),
                 Stat(t('top_emoji'), self._emoji_text(stats.get('emoji', [])) or '—'),
-                Stat(t('starboarded'), t('starboarded_value', posts=num(star_posts))),
+                Stat(t('starboarded'), t('starboarded_value', posts=num(star_posts), count=star_posts)),
                 Stat(t('top_starred'), t('top_starred_value', stars=num(top_stars)) if star_posts else '—'),
                 Stat(t('quotes_sent'), num(submitted)),
             ],
@@ -396,25 +467,38 @@ class Wrapped(BaseCog):
 
         star_posts, _stars, top_stars = await self._starboard_stats(gid, start, end)
         submitted = await self._quotes_submitted(gid, start, end)
-        top_members = server.get('top_members', [])
         busiest = server.get('busiest_day')
         channels = server.get('top_channels', [])
-        if top_members:
-            badge_title = t('mvp_title', name=await self._display_name(guild, top_members[0][0]))
-            badge_text = t('mvp_text', messages=num(top_members[0][1]))
-        else:
-            badge_title, badge_text = '', ''
+        edition = self._edition(run, gid)
 
-        data = CardData(
-            **self._card_common(guild, run, server.get('months') or [0] * 12, server['hours']),
-            avatar=await self._read_asset(guild.icon),
-            initial=guild.name[:1],
-            name=t('name', name=guild.name),
+        podium = []
+        top_members = server.get('top_members', [])[:3]
+        for uid, count in top_members:
+            member = guild.get_member(int(uid))
+            name = member.display_name if member else await self._display_name(guild, uid)
+            podium.append(PodiumEntry(
+                name=name,
+                count=num(count),
+                unit=t('podium_unit', count=count),
+                fraction=count / top_members[0][1] if top_members[0][1] else 0,
+                avatar=await self._read_asset(member.display_avatar) if member else None,
+                initial=name,
+                color=self._name_color(member, gid) if member else CREAM,
+            ))
+
+        data = ServerCardData(
+            **self._card_common(guild, run, server.get('months') or [0] * 12, server['hours'], short_day=True),
+            icon=await self._read_asset(guild.icon),
+            initial=guild.name,
+            name=guild.name,
+            mini=[Stat(t('created_in'), str(guild.created_at.year)),
+                  Stat(t('members'), num(guild.member_count or server['active_members']))],
             subtitle=t('server_subtitle'),
             hero=num(server['total_messages']),
-            rank=[(t('server_rank_before'), False),
-                  (t('server_rank_pill', members=num(server['active_members'])), True),
-                  (t('server_rank_after', channels=num(server['channel_count'])), False)],
+            hero_after=t('server_hero_after', count=server['total_messages']),
+            podium_label=t('podium_label'),
+            podium_note=t('podium_note'),
+            podium=podium,
             stats=[
                 Stat(t('words'), num(server['total_words'])),
                 Stat(t('reactions'), num(server['total_reactions'])),
@@ -422,38 +506,49 @@ class Wrapped(BaseCog):
                 Stat(t('busiest_day'), self._date(date.fromisoformat(busiest[0]), gid) if busiest else '—'),
                 Stat(t('top_channel'), self._channel_name(guild, channels[0][0]) if channels else '—'),
                 Stat(t('top_emoji'), self._emoji_text(server.get('top_emoji', [])) or '—'),
-                Stat(t('starboarded'), t('starboarded_value', posts=num(star_posts))),
-                Stat(t('top_starred'), t('top_starred_value', stars=num(top_stars)) if star_posts else '—'),
+                Stat(t('starboarded'), t('starboarded_value', posts=num(star_posts), count=star_posts)),
+                Stat(t('server_top_starred'), t('top_starred_value', stars=num(top_stars)) if star_posts else '—'),
                 Stat(t('quotes_sent'), num(submitted)),
             ],
-            badge_title=badge_title,
-            badge_text=badge_text,
             year_label=t('server_year_label'),
             day_label=t('server_day_label'),
-            top_message=await self._top_message(guild, server.get('top_message'), 'most_reacted', with_author=True),
+            top_message=await self._top_message(guild, server.get('top_message'), 'server_most_reacted',
+                                                with_author=True),
+            footer=(guild.name, t('server_footer', edition=edition)),
+            watermark=(guild.name.upper(), edition.upper()),
         )
-        return await asyncio.to_thread(render_card, data)
+        return await asyncio.to_thread(render_server_card, data)
 
-    def _card_common(self, guild: discord.Guild, run: dict, months: list[int], hours: list[int]) -> dict:
-        """CardData fields both cards share: fonts, branding and the two charts' notes."""
+    def _name_color(self, member: discord.Member, gid: int) -> tuple[int, int, int]:
+        """The member's name colour on the server (their top coloured role), else the card's yellow."""
+        color = getattr(member, 'color', None)
+        if not self.config.get('roleNameColor', gid) or not color or not color.value:
+            return YELLOW
+        return readable_name_color(color.to_rgb())
+
+    def _edition(self, run: dict, gid: int) -> str:
+        return self.bot.t('wrapped.card.edition', gid, yy=f"{run['year'] % 100:02d}")
+
+    def _card_common(self, guild: discord.Guild, run: dict, months: list[int], hours: list[int],
+                     short_day: bool = False) -> dict:
+        """Fields both cards share: fonts and the two charts with their notes."""
         gid = guild.id
         t = lambda key, **kw: self.bot.t(f'wrapped.card.{key}', gid, **kw)
-        edition = t('edition', yy=f"{run['year'] % 100:02d}")
         peak_month = _argmax(months)
         peak_hour = _argmax(hours)
         avg = average_hour(hours)
-        day_note = [(t('peak_at', time=f'{peak_hour:02d}:00'), CREAM)]
+        peak_time = f'{peak_hour:02d}:00'
+        day_note = [(t('peak_short' if short_day else 'peak_at', time=peak_time), CREAM)]
         if avg is not None:
-            day_note = [(t('average_at'), CREAM), (_clock(avg), SKY), (t('peak_sep'), CREAM)] + day_note
+            day_note = [(t('average_short' if short_day else 'average_at'), CREAM), (_clock(avg), SKY),
+                        (t('peak_sep'), CREAM)] + day_note
         return {
             'fonts': self._fonts(gid),
-            'footer': (guild.name, edition),
-            'watermark': (guild.name.upper(), edition.upper()),
             'month_labels': [self._month(m, gid)[:1].upper() for m in range(1, 13)],
             'monthly': months,
             'year_note': [(t('hottest_month'), CREAM), (self._month(peak_month + 1, gid).capitalize(), YELLOW)],
             'peak_value': self._num(months[peak_month], gid),
-            'peak_unit': t('peak_unit'),
+            'peak_unit': t('peak_unit', count=months[peak_month]),
             'hours': hours,
             'avg_hour': avg,
             'day_note': day_note,
@@ -475,7 +570,7 @@ class Wrapped(BaseCog):
             text=text,
             meta=' · '.join(meta),
             count=self._num(message['count'], gid),
-            count_label=t('reactions_label'),
+            count_label=t('reactions_label', count=message['count']),
             emoji=self._emoji_text([[e, 0] for e in message.get('emoji', [])]),
         )
 
@@ -496,6 +591,48 @@ class Wrapped(BaseCog):
                 stars += count
                 top = max(top, count)
         return posts, stars, top
+
+    async def _badge_inputs(self, gid: int, start: datetime, end: datetime) -> tuple[Counter, Counter]:
+        """Stars received (starboard) and quotes submitted during the period, by user id."""
+        stars = Counter()
+        starboard: AsyncCollection = await self.bot.mongo.get_collection(gid, 'starboard')
+        async for entry in starboard.find({}):
+            try:
+                sent = discord.utils.snowflake_time(int(entry['original_message_id']))
+            except (KeyError, ValueError, TypeError):
+                continue
+            if start <= sent < end and entry.get('author_id') is not None:
+                stars[str(entry['author_id'])] += entry.get('star_count') or 0
+
+        quotes = Counter()
+        quotes_col: AsyncCollection = await self.bot.mongo.get_collection(gid, 'quotes')
+        async for entry in quotes_col.find({'timestamp': {'$gte': int(start.timestamp() * 1000),
+                                                          '$lt': int(end.timestamp() * 1000)}}):
+            if entry.get('submitted_by_id'):
+                quotes[str(entry['submitted_by_id'])] += 1
+        return stars, quotes
+
+    async def _assign_badges(self, gid: int, docs: list[dict], start: datetime, end: datetime) -> dict[str, int]:
+        """Pick every member's badge from the crawl, before it is saved: each doc gets its 'badge' and the
+        'badge_metrics' it was picked from. Returns how many members got each badge."""
+        stars, quotes = await self._badge_inputs(gid, start, end)
+        population = {doc['user_id']: badge_metrics(doc, stars[doc['user_id']], quotes[doc['user_id']])
+                      for doc in docs}
+        badges = assign_badges(population)
+        for doc in docs:
+            doc['badge'] = badges[doc['user_id']]
+            doc['badge_metrics'] = {k: round(v, 4) for k, v in population[doc['user_id']].items()}
+        return dict(Counter(badges.values()))
+
+    async def _badge_population(self, gid: int, year: int, start: datetime, end: datetime) -> dict[str, dict]:
+        """Every member's badge metrics from the saved stats (for runs crawled before badges were stored)."""
+        stars, quotes = await self._badge_inputs(gid, start, end)
+        population = {}
+        stats_col: AsyncCollection = await self.bot.mongo.get_collection(gid, 'wrapped_stats')
+        async for doc in stats_col.find({'year': year}):
+            uid = str(doc['user_id'])
+            population[uid] = badge_metrics(doc, stars[uid], quotes[uid])
+        return population
 
     async def _quotes_submitted(self, gid: int, start: datetime, end: datetime, user_id: int | None = None) -> int:
         collection: AsyncCollection = await self.bot.mongo.get_collection(gid, 'quotes')
@@ -529,6 +666,15 @@ class Wrapped(BaseCog):
 
     def _num(self, n: int, gid: int) -> str:
         return f"{n:,}".replace(',', self.bot.t('wrapped.thousands_separator', gid))
+
+    def _count(self, noun: str, n: int, gid: int) -> str:
+        """'1 message' / '12 messages', with the singular or plural noun for the guild's language."""
+        return self.bot.t(f'wrapped.count.{noun}', gid, n=self._num(n, gid), count=n)
+
+    def _server_counts(self, server: dict, gid: int) -> dict:
+        return {'messages': self._count('messages', server['total_messages'], gid),
+                'members': self._count('members', server['active_members'], gid),
+                'channels': self._count('channels', server['channel_count'], gid)}
 
     def _weekday(self, index: int, gid: int) -> str:
         return self.bot.t(f'wrapped.weekdays.{WEEKDAYS[index]}', gid)
@@ -576,7 +722,10 @@ class Wrapped(BaseCog):
         if asset is None:
             return None
         try:
-            return await asset.replace(size=256, format='png').read()
+            # Animated avatars and icons come as a GIF: the renderer picks its best frame, where a PNG
+            # would be the first frame, often blank or mid-animation.
+            fmt = 'gif' if asset.is_animated() else 'png'
+            return await asset.replace(size=256, format=fmt).read()
         except (discord.HTTPException, discord.InvalidArgument, ValueError):
             return None
 
