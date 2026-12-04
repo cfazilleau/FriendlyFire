@@ -370,12 +370,20 @@
       "exclusions_empty": "Nothing is left out of the Wrapped.",
       "review_running": "A review is already being sent.",
       "review_started": "Rendering every card: they will arrive in your DMs.",
-      "review_intro": "Wrapped %{year} review: the server card, then %{count} member cards, most active first…",
-      "review_server": "The server card:",
-      "review_progress": "Wrapped %{year} review: %{done}/%{count} member cards sent…",
-      "review_done": "Wrapped %{year} review done: %{count} member cards sent (%{skipped} skipped: no longer on Discord).",
+      "review_intro": "Wrapped %{year} review: the server card, then one card per member still on the server, most active first…",
+      "review_server": "**The server card**",
+      "review_progress": "Wrapped %{year} review: %{done} member cards sent…",
+      "review_done": {
+        "zero": "Wrapped %{year} review done: %{sent} member cards sent.",
+        "one": "Wrapped %{year} review done: %{sent} member cards sent (1 member skipped: they left the server).",
+        "many": "Wrapped %{year} review done: %{sent} member cards sent (%{left} members skipped: they left the server)."
+      },
       "review_dm_closed": "I can't send you DMs. Allow DMs from this server's members and try again.",
-      "review_failed": "The Wrapped review stopped: %{error}"
+      "review_failed": "The Wrapped review stopped: %{error}",
+      "review_card": "**#%{rank} %{name}** · %{messages} · %{badge}",
+      "review_link": "Highlighted message: %{url}",
+      "review_no_link": "No highlighted message.",
+      "card_link": "Your most impactful message: %{url}"
     }
   }
 }
