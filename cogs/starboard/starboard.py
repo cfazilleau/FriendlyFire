@@ -331,9 +331,43 @@ class Starboard(BaseCog):
 
     def _get_starboard_embeds(self, message: discord.Message, star_count: int) -> list[discord.Embed]:
         base_embed = self._build_embed(message, star_count)
+        # url is required for Discord to group multiple image embeds as a gallery
+        base_embed.url = message.jump_url
         embeds = [base_embed]
-        
-        # Add up to 9 original/link embeds (since Discord allows max 10 embeds per message)
+
+        # _build_embed shows the first image, or the first video's frame if no images.
+        first_image = next((a for a in message.attachments if (a.content_type or '').startswith('image/')), None)
+        first_video = next((a for a in message.attachments if (a.content_type or '').startswith('video/')), None)
+        main_att = first_image or first_video  # the attachment already shown in base_embed
+
+        extra_images: list[discord.Attachment] = []
+        file_links: list[discord.Attachment] = []
+        for att in message.attachments:
+            content_type = att.content_type or ""
+            if content_type.startswith('image/'):
+                if att is not main_att:
+                    extra_images.append(att)
+            else:
+                file_links.append(att)
+
+        # Gallery: each extra image gets its own embed sharing the same url (Discord renders as gallery)
+        for att in extra_images:
+            if len(embeds) >= 10:
+                break
+            gallery = discord.Embed(url=message.jump_url)
+            gallery.set_image(url=att.url)
+            embeds.append(gallery)
+
+        # Non-image attachments (videos, files) are listed as links in a field
+        if file_links:
+            links = '\n'.join(f'[{att.filename}]({att.url})' for att in file_links)
+            base_embed.add_field(
+                name=self.bot.t('starboard.embed_attachments', message.guild.id),
+                value=links,
+                inline=False,
+            )
+
+        # Add up to remaining original message embeds (Discord allows max 10 per message)
         for orig_embed in message.embeds:
             if len(embeds) >= 10:
                 break
@@ -342,7 +376,7 @@ class Starboard(BaseCog):
                 embeds.append(sanitized)
             except Exception as e:
                 self.log(f"Failed to sanitize embed for message {message.id}: {e}", message.guild)
-                
+
         return embeds
 
     async def _handle_reaction_change(self, payload: discord.RawReactionActionEvent):
@@ -614,6 +648,34 @@ class Starboard(BaseCog):
             await message.delete()
         except discord.HTTPException:
             pass
+
+    async def _remove_starboard_entry(self, guild_id: int, message_id: int):
+        """Delete the starboard post and its MongoDB entry for the given original message ID."""
+        collection: AsyncCollection[StarboardEntry] = await self.bot.mongo.get_collection(guild_id, "starboard")
+        entry = await collection.find_one({"original_message_id": str(message_id)})
+        if entry is None:
+            return
+        starboard_channel = self._get_starboard_channel(guild_id)
+        if starboard_channel is not None:
+            try:
+                sb_msg = await starboard_channel.fetch_message(int(entry['starboard_message_id']))
+                await sb_msg.delete()
+            except discord.HTTPException:
+                pass
+        await collection.delete_one({"_id": entry["_id"]})
+
+    @commands.Cog.listener()
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
+        if payload.guild_id is None:
+            return
+        await self._remove_starboard_entry(payload.guild_id, payload.message_id)
+
+    @commands.Cog.listener()
+    async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent):
+        if payload.guild_id is None:
+            return
+        for message_id in payload.message_ids:
+            await self._remove_starboard_entry(payload.guild_id, message_id)
 
     @commands.Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
