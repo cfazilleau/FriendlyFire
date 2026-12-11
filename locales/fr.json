@@ -47,6 +47,7 @@
             "embed_original": "Original",
             "embed_video": "▶️ Voir la vidéo",
             "embed_jump": "Aller au message",
+            "embed_attachments": "Pièces jointes",
             "emoji_already_exists": "L'émoji %{emoji} est déjà dans la liste des émojis starboard acceptés.",
             "emoji_add_success": "L'émoji %{emoji} a bien été ajouté à la liste des émojis starboard acceptés.",
             "emoji_not_found": "L'émoji %{emoji} n'est pas dans la liste des émojis starboard acceptés.",
