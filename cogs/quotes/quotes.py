@@ -375,11 +375,14 @@ class Quotes(BaseCog):
         idx = next((i for i, q in enumerate(all_quotes) if q['timestamp'] == ts), -1)
         self.log(f'Quote #{idx + 1}/{len(all_quotes)} saved', message.guild)
 
-        # delete previous bot confirmation in channel
-        async for msg in message.channel.history(limit=20):
-            if msg.author.id == self.bot.user.id and msg.embeds and msg.embeds[0].color and msg.embeds[0].color.value == CONFIRMATION_COLOR:
-                await msg.delete()
-                break
+        # delete previous bot confirmation in channel (best effort: must not block the new confirmation)
+        try:
+            async for msg in message.channel.history(limit=20):
+                if msg.author.id == self.bot.user.id and msg.embeds and msg.embeds[0].color and msg.embeds[0].color.value == CONFIRMATION_COLOR:
+                    await msg.delete()
+                    break
+        except (aiohttp.ClientError, asyncio.TimeoutError, discord.HTTPException) as e:
+            self.log(f"Failed to delete previous confirmation: {e!r}", message.guild)
 
         display_author = await _resolve_discord_mentions(entry['author'], message.guild)
         display_quote = await _resolve_discord_mentions(entry['quote'], message.guild)
